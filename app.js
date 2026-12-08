@@ -17,11 +17,22 @@
   const countCurrentEl = document.getElementById('count-current');
   const countTotalEl = document.getElementById('count-total');
   const themeBtn = document.getElementById('theme-toggle');
+  const dateBtn = document.getElementById('look-date');
   const toastEl = document.getElementById('toast');
   const editorEl = document.getElementById('editor');
   const editorPlace = document.getElementById('editor-place');
   const editorNote = document.getElementById('editor-note');
   const editorCancel = document.getElementById('editor-cancel');
+  const helpBtn = document.getElementById('help-toggle');
+  const helpEl = document.getElementById('help');
+  const helpClose = document.getElementById('help-close');
+  const framerEl = document.getElementById('framer');
+  const framerZoom = document.getElementById('framer-zoom');
+  const framerValue = document.getElementById('framer-value');
+  const framerIn = document.getElementById('framer-in');
+  const framerOut = document.getElementById('framer-out');
+  const framerReset = document.getElementById('framer-reset');
+  const framerDone = document.getElementById('framer-done');
   const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
 
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -32,6 +43,7 @@
     n: 0,
     raw: 0,        // index inside the 3x list
     index: 0,      // index inside the real list
+    framing: -1,   // photo index being re-framed, or -1
     activeEl: null,
     tickEls: null,
     prevTick: null,
@@ -71,6 +83,57 @@
 
   function altFor(photo) {
     return ['Polaroid', photo.place, photo.note, photo.date].filter(Boolean).join(', ');
+  }
+
+  /* ------------------------------------------------------------- frame maths */
+
+  const MIN_ZOOM = 1;
+  const MAX_ZOOM = 4;
+
+  function normalizeFrame(value) {
+    if (!value || typeof value !== 'object') return null;
+
+    const zoom = Number(value.zoom);
+    const x = Number(value.x);
+    const y = Number(value.y);
+    if (!Number.isFinite(zoom) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if (zoom === 1 && x === 0 && y === 0) return null;
+
+    return { zoom, x, y };
+  }
+
+  /**
+   * How far the photo can travel, as a percentage of the frame, before an edge
+   * would show. `object-fit: cover` already crops one axis at zoom 1.
+   */
+  function frameLimits(img, zoom) {
+    const nw = img ? img.naturalWidth : 0;
+    const nh = img ? img.naturalHeight : 0;
+    if (!nw || !nh) return { maxX: 100, maxY: 100 };
+
+    const aspect = nw / nh;
+    return {
+      maxX: (aspect > 1 ? (aspect - 1) / 2 : 0) * zoom * 100,
+      maxY: (aspect < 1 ? (1 / aspect - 1) / 2 : 0) * zoom * 100,
+    };
+  }
+
+  function clampFrame(frame, img) {
+    const { maxX, maxY } = frameLimits(img, frame.zoom);
+    return {
+      zoom: frame.zoom,
+      x: Math.max(-maxX, Math.min(maxX, frame.x)),
+      y: Math.max(-maxY, Math.min(maxY, frame.y)),
+    };
+  }
+
+  function frameTransform(frame) {
+    if (!frame) return '';
+    return `translate(${frame.x.toFixed(2)}%, ${frame.y.toFixed(2)}%) scale(${frame.zoom.toFixed(3)})`;
+  }
+
+  function applyFrame(img, frame) {
+    img.style.transform = frame ? frameTransform(clampFrame(frame, img)) : '';
   }
 
   /* ------------------------------------------------------------------ theme */
@@ -137,6 +200,33 @@
     applyLook(bwBtn, 'look-bw', BW_KEY, on);
   });
 
+  /* ------------------------------------------------------------- date stamp */
+
+  const DATE_KEY = 'polaroids:date';
+
+  function applyDate(show) {
+    document.documentElement.classList.toggle('hide-date', !show);
+    dateBtn.classList.toggle('is-on', show);
+    dateBtn.setAttribute('aria-pressed', String(show));
+    dateBtn.setAttribute('aria-label', show ? 'Hide date' : 'Show date');
+    try {
+      localStorage.setItem(DATE_KEY, show ? '1' : '0');
+    } catch (err) {
+      /* not persisted */
+    }
+  }
+
+  function initDate() {
+    const show = !document.documentElement.classList.contains('hide-date');
+    dateBtn.classList.toggle('is-on', show);
+    dateBtn.setAttribute('aria-pressed', String(show));
+    dateBtn.setAttribute('aria-label', show ? 'Hide date' : 'Show date');
+  }
+
+  dateBtn.addEventListener('click', () => {
+    applyDate(document.documentElement.classList.contains('hide-date'));
+  });
+
   /* ----------------------------------------------------------------- render */
 
   /** The lines written on the polaroid's bottom border. */
@@ -192,7 +282,20 @@
         const nearStart = copy === 1 && i < 2;
         const wrapsStart = (copy === 0 && i === n - 1) || (copy === 2 && i === 0);
         img.loading = nearStart || wrapsStart ? 'eager' : 'lazy';
+        applyFrame(img, photo.frame);
+        img.addEventListener('load', () => applyFrame(img, photo.frame));
         frame.appendChild(img);
+
+        const frameBtn = document.createElement('button');
+        frameBtn.type = 'button';
+        frameBtn.className = 'polaroid__frame-btn';
+        frameBtn.dataset.index = String(i);
+        frameBtn.title = 'Adjust frame';
+        frameBtn.setAttribute('aria-label', 'Adjust frame');
+        frameBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M6.5 2.5v15h15" /><path d="M2.5 6.5h15v15" /></svg>';
+        frame.appendChild(frameBtn);
 
         const caption = document.createElement('figcaption');
         caption.className = 'polaroid__caption';
@@ -312,7 +415,7 @@
   }
 
   function step(delta) {
-    if (!state.ready || !state.n) return;
+    if (!state.ready || !state.n || state.framing >= 0) return;
     const h = slideHeight();
     const target = Math.max(0, Math.min(COPIES * state.n - 1, state.raw + delta));
     deck.scrollTo({ top: target * h, behavior: scrollBehavior() });
@@ -320,7 +423,7 @@
 
   /** Jump to a photo, taking the shortest route around the loop. */
   function jumpTo(photoIndex) {
-    if (!state.ready || !state.n) return;
+    if (!state.ready || !state.n || state.framing >= 0) return;
 
     const h = slideHeight();
     let best = state.n + photoIndex;
@@ -403,7 +506,22 @@
   deck.addEventListener(
     'wheel',
     (event) => {
-      if (event.ctrlKey || !state.ready || !state.n) return;
+      if (event.ctrlKey) return;
+
+      // While framing, the wheel zooms the photo instead of turning the page.
+      if (state.framing >= 0) {
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
+        const frame = currentFrame();
+        setFrame({
+          zoom: frame.zoom * Math.exp(-event.deltaY * unit * 0.0015),
+          x: frame.x,
+          y: frame.y,
+        });
+        return;
+      }
+
+      if (!state.ready || !state.n) return;
       if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
 
       event.preventDefault();
@@ -518,7 +636,7 @@
     }
   }
 
-  function normalize(list, captions) {
+  function normalize(list, captions, frames) {
     return list
       .filter((item) => item && typeof item.url === 'string' && item.url)
       .map((item, i) => {
@@ -527,7 +645,8 @@
         const place = typeof entry.place === 'string' ? entry.place.trim() : '';
         const note = typeof entry.note === 'string' ? entry.note.trim() : '';
         const date = captionFor(name, i);
-        return { url: item.url, name, date, place, note, alt: altFor({ place, note, date }) };
+        const frame = normalizeFrame((frames && frames[name]) || item.frame);
+        return { url: item.url, name, date, place, note, frame, alt: altFor({ place, note, date }) };
       });
   }
 
@@ -542,18 +661,29 @@
     }
   }
 
+  async function fetchFrames() {
+    try {
+      const res = await fetch('api/frames', { cache: 'no-store' });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data && data.frames && typeof data.frames === 'object' ? data.frames : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
   /** Prefer the live folder listing; fall back to the generated manifest. */
   async function loadPhotos() {
     const live = await fetchPhotos('api/photos');
     if (live) {
-      const captions = await fetchCaptions();
-      return { photos: live, captions: captions || {}, live: true };
+      const [captions, frames] = await Promise.all([fetchCaptions(), fetchFrames()]);
+      return { photos: live, captions: captions || {}, frames: frames || {}, live: true };
     }
 
     const manifest = await fetchPhotos('photos.json');
-    if (manifest) return { photos: manifest, captions: {}, live: false };
+    if (manifest) return { photos: manifest, captions: {}, frames: {}, live: false };
 
-    return { photos: null, captions: {}, live: false };
+    return { photos: null, captions: {}, frames: {}, live: false };
   }
 
   /** Put a photo on screen without animating. */
@@ -628,8 +758,8 @@
     }
 
     const keep = state.index;
-    const { photos, captions } = await loadPhotos();
-    const list = photos ? normalize(photos, captions) : [];
+    const { photos, captions, frames } = await loadPhotos();
+    const list = photos ? normalize(photos, captions, frames) : [];
 
     if (list.length === 0) {
       toast('Could not reload the gallery');
@@ -709,12 +839,6 @@
   editorEl.addEventListener('submit', saveEditor);
   editorCancel.addEventListener('click', closeEditor);
 
-  editorEl.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    closeEditor();
-  });
-
   document.addEventListener('pointerdown', (event) => {
     if (editorEl.hidden) return;
     if (editorEl.contains(event.target)) return;
@@ -722,14 +846,273 @@
     closeEditor();
   });
 
+  /* ------------------------------------------------------------------ frame */
+
+  let frameEl = null;
+  const framePointers = new Map();
+  let frameDrag = null;
+  let framePinch = null;
+  let frameSaveTimer = 0;
+
+  function currentFrame() {
+    const photo = state.photos[state.framing];
+    return photo && photo.frame ? { ...photo.frame } : { zoom: 1, x: 0, y: 0 };
+  }
+
+  function applyFrameToAll(index) {
+    const photo = state.photos[index];
+    if (!photo) return;
+    deck.querySelectorAll(`.slide[data-index="${index}"] img`).forEach((img) => {
+      applyFrame(img, photo.frame);
+    });
+  }
+
+  function updateFramerUI() {
+    const frame = currentFrame();
+    framerZoom.value = String(frame.zoom);
+    framerValue.textContent = frame.zoom.toFixed(1) + '×';
+  }
+
+  function setFrame(next) {
+    const index = state.framing;
+    if (index < 0) return;
+
+    const photo = state.photos[index];
+    if (!photo) return;
+
+    const img = frameEl ? frameEl.querySelector('img') : null;
+    const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next.zoom));
+    const clamped = clampFrame({ zoom, x: next.x, y: next.y }, img);
+
+    photo.frame =
+      clamped.zoom === 1 && Math.abs(clamped.x) < 0.01 && Math.abs(clamped.y) < 0.01 ? null : clamped;
+
+    applyFrameToAll(index);
+    updateFramerUI();
+    scheduleFrameSave();
+  }
+
+  function scheduleFrameSave() {
+    clearTimeout(frameSaveTimer);
+    frameSaveTimer = setTimeout(flushFrameSave, 500);
+  }
+
+  function flushFrameSave() {
+    clearTimeout(frameSaveTimer);
+    frameSaveTimer = 0;
+    if (state.framing >= 0) saveFrame(state.framing);
+  }
+
+  async function saveFrame(index) {
+    const photo = state.photos[index];
+    if (!photo) return;
+
+    try {
+      const res = await fetch('api/frames', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: photo.name, frame: photo.frame }),
+      });
+      if (!res.ok) throw new Error('save failed');
+    } catch (err) {
+      toast('Could not save the frame');
+    }
+  }
+
+  function pinchDistance() {
+    const points = Array.from(framePointers.values());
+    if (points.length < 2) return 0;
+    return Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) || 1;
+  }
+
+  function onFrameDown(event) {
+    if (state.framing < 0 || !frameEl) return;
+
+    event.preventDefault();
+    try {
+      frameEl.setPointerCapture(event.pointerId);
+    } catch (err) {
+      /* capture is best-effort */
+    }
+
+    framePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    if (framePointers.size === 1) {
+      const frame = currentFrame();
+      frameDrag = { px: event.clientX, py: event.clientY, x: frame.x, y: frame.y };
+      framePinch = null;
+    } else if (framePointers.size === 2) {
+      framePinch = { distance: pinchDistance(), zoom: currentFrame().zoom };
+      frameDrag = null;
+    }
+  }
+
+  function onFrameMove(event) {
+    if (state.framing < 0 || !frameEl || !framePointers.has(event.pointerId)) return;
+
+    framePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    if (framePointers.size >= 2 && framePinch) {
+      const frame = currentFrame();
+      setFrame({
+        zoom: framePinch.zoom * (pinchDistance() / framePinch.distance),
+        x: frame.x,
+        y: frame.y,
+      });
+      return;
+    }
+
+    if (!frameDrag) return;
+
+    const width = frameEl.offsetWidth || 1;
+    const height = frameEl.offsetHeight || 1;
+    const frame = currentFrame();
+
+    setFrame({
+      zoom: frame.zoom,
+      x: frameDrag.x + ((event.clientX - frameDrag.px) / width) * 100,
+      y: frameDrag.y + ((event.clientY - frameDrag.py) / height) * 100,
+    });
+  }
+
+  function onFrameUp(event) {
+    framePointers.delete(event.pointerId);
+
+    if (framePointers.size === 0) {
+      frameDrag = null;
+      framePinch = null;
+      flushFrameSave();
+      return;
+    }
+
+    if (framePointers.size === 1) {
+      const frame = currentFrame();
+      const point = framePointers.values().next().value;
+      frameDrag = { px: point.x, py: point.y, x: frame.x, y: frame.y };
+      framePinch = null;
+    }
+  }
+
+  function attachFrameGestures(el) {
+    frameEl = el;
+    el.addEventListener('pointerdown', onFrameDown);
+    el.addEventListener('pointermove', onFrameMove);
+    el.addEventListener('pointerup', onFrameUp);
+    el.addEventListener('pointercancel', onFrameUp);
+  }
+
+  function detachFrameGestures() {
+    if (!frameEl) return;
+    frameEl.removeEventListener('pointerdown', onFrameDown);
+    frameEl.removeEventListener('pointermove', onFrameMove);
+    frameEl.removeEventListener('pointerup', onFrameUp);
+    frameEl.removeEventListener('pointercancel', onFrameUp);
+    frameEl = null;
+    framePointers.clear();
+    frameDrag = null;
+    framePinch = null;
+  }
+
+  function enterFrame(index, el) {
+    const photo = state.photos[index];
+    if (!photo) return;
+
+    if (state.framing >= 0) exitFrame();
+
+    state.framing = index;
+    document.documentElement.classList.add('is-framing');
+    framerEl.hidden = false;
+    updateFramerUI();
+
+    const target = el || deck.querySelector('.slide.is-active .polaroid__photo');
+    if (target) attachFrameGestures(target);
+  }
+
+  function exitFrame() {
+    if (state.framing < 0) return;
+
+    const index = state.framing;
+    clearTimeout(frameSaveTimer);
+    frameSaveTimer = 0;
+
+    state.framing = -1;
+    document.documentElement.classList.remove('is-framing');
+    framerEl.hidden = true;
+    detachFrameGestures();
+
+    saveFrame(index);
+  }
+
+  deck.addEventListener('click', (event) => {
+    if (!canUpload) return;
+    const btn = event.target.closest ? event.target.closest('.polaroid__frame-btn') : null;
+    if (!btn) return;
+    enterFrame(Number(btn.dataset.index), btn.closest('.polaroid__photo'));
+  });
+
+  framerZoom.addEventListener('input', () => {
+    const frame = currentFrame();
+    setFrame({ zoom: Number(framerZoom.value), x: frame.x, y: frame.y });
+  });
+
+  framerIn.addEventListener('click', () => {
+    const frame = currentFrame();
+    setFrame({ zoom: frame.zoom + 0.15, x: frame.x, y: frame.y });
+  });
+
+  framerOut.addEventListener('click', () => {
+    const frame = currentFrame();
+    setFrame({ zoom: frame.zoom - 0.15, x: frame.x, y: frame.y });
+  });
+
+  framerReset.addEventListener('click', () => {
+    setFrame({ zoom: 1, x: 0, y: 0 });
+  });
+
+  framerDone.addEventListener('click', exitFrame);
+
+  /* ------------------------------------------------------------------- help */
+
+  function openHelp() {
+    helpEl.hidden = false;
+    helpClose.focus();
+  }
+
+  function closeHelp() {
+    helpEl.hidden = true;
+    helpBtn.focus();
+  }
+
+  helpBtn.addEventListener('click', openHelp);
+  helpClose.addEventListener('click', closeHelp);
+
+  helpEl.addEventListener('click', (event) => {
+    if (event.target === helpEl) closeHelp();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+
+    if (!helpEl.hidden) {
+      closeHelp();
+      return;
+    }
+    if (!editorEl.hidden) {
+      closeEditor();
+      return;
+    }
+    if (state.framing >= 0) exitFrame();
+  });
+
   /* ------------------------------------------------------------------- boot */
 
   async function init() {
     initTheme();
     initLooks();
+    initDate();
     hintEl.textContent = coarsePointer.matches ? 'Swipe' : 'Scroll';
 
-    const { photos, captions, live } = await loadPhotos();
+    const { photos, captions, frames, live } = await loadPhotos();
     canUpload = live;
 
     if (!photos) {
@@ -741,7 +1124,7 @@
       return;
     }
 
-    const list = normalize(photos, captions);
+    const list = normalize(photos, captions, frames);
 
     if (list.length === 0) {
       showStatus(

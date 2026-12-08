@@ -18,6 +18,7 @@
         if (meta) meta.setAttribute('content', t);
         if (localStorage.getItem('polaroids:film') === '1') document.documentElement.classList.add('look-film');
         if (localStorage.getItem('polaroids:bw') === '1') document.documentElement.classList.add('look-bw');
+        if (localStorage.getItem('polaroids:date') === '0') document.documentElement.classList.add('hide-date');
       } catch (e) {}
     })();
   </script>
@@ -53,6 +54,13 @@
           </svg>
         </button>
 
+        <button class="icon-btn" id="look-date" type="button" aria-pressed="true" aria-label="Show date" title="Date stamp">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+            <rect x="3.6" y="5.4" width="16.8" height="15" rx="2" />
+            <path d="M3.6 9.8h16.8M8.2 3.4v3.6M15.8 3.4v3.6" />
+          </svg>
+        </button>
+
         <button class="icon-btn theme" id="theme-toggle" type="button" aria-label="Switch theme">
           <svg class="theme__sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4.1" />
@@ -70,6 +78,83 @@
 
   <p class="hint" id="hint" aria-hidden="true">Scroll</p>
   <nav class="ticks" id="ticks" aria-label="Photo navigation"></nav>
+
+  <button class="help-btn" id="help-toggle" type="button" aria-label="Help" title="Help">?</button>
+
+  <div class="help" id="help" hidden>
+    <div class="help__panel" role="dialog" aria-modal="true" aria-labelledby="help-title">
+      <button class="help__close" id="help-close" type="button" aria-label="Close help">&times;</button>
+      <h2 class="help__title" id="help-title">Polaroids</h2>
+      <p class="help__lede">
+        A folder of photos, one print at a time. Scroll or swipe to move through the stack — it loops
+        forever.
+      </p>
+
+      <h3 class="help__head">Moving around</h3>
+      <dl class="help__list">
+        <dt>Scroll / swipe</dt>
+        <dd>next photo</dd>
+        <dt>&darr; &uarr; PgDn PgUp Space j k</dt>
+        <dd>next / previous</dd>
+        <dt>Home / End</dt>
+        <dd>first / last</dd>
+        <dt>Tick rail</dt>
+        <dd>jump to a photo</dd>
+      </dl>
+
+      <h3 class="help__head">Writing on a print</h3>
+      <p class="help__text">
+        Click the white border under a photo to add a <em>place</em> and a <em>note</em>. Enter saves,
+        Esc cancels. Clearing both removes the caption.
+      </p>
+
+      <h3 class="help__head">Framing a photo</h3>
+      <p class="help__text">
+        Hover a photo and click the crop button in its corner, then drag it into place and zoom with
+        the slider, the scroll wheel or a pinch. Done saves it.
+      </p>
+
+      <h3 class="help__head">Looks</h3>
+      <dl class="help__list">
+        <dt>Film</dt>
+        <dd>polaroid print look</dd>
+        <dt>B&amp;W</dt>
+        <dd>black and white</dd>
+        <dt>Date</dt>
+        <dd>show or hide the date stamp</dd>
+        <dt>Sun / moon</dt>
+        <dd>dark or light theme</dd>
+      </dl>
+
+      <h3 class="help__head">Adding photos</h3>
+      <p class="help__text">
+        Drop images into the <code>photos</code> folder and reload, or drag them onto the page.
+      </p>
+    </div>
+  </div>
+
+  <div class="framer" id="framer" hidden>
+    <p class="framer__hint">Drag the photo to reposition</p>
+    <div class="framer__row">
+      <button class="framer__btn" id="framer-out" type="button" aria-label="Zoom out">&minus;</button>
+      <input
+        class="framer__range"
+        id="framer-zoom"
+        type="range"
+        min="1"
+        max="4"
+        step="0.01"
+        value="1"
+        aria-label="Zoom"
+      />
+      <button class="framer__btn" id="framer-in" type="button" aria-label="Zoom in">+</button>
+      <span class="framer__value" id="framer-value">1.0&times;</span>
+    </div>
+    <div class="framer__row framer__row--end">
+      <button class="framer__link" id="framer-reset" type="button">Reset</button>
+      <button class="framer__link framer__link--done" id="framer-done" type="button">Done</button>
+    </div>
+  </div>
 
   <div class="status" id="status" role="status">Loading&hellip;</div>
   <p class="toast" id="toast" role="status" aria-live="polite"></p>

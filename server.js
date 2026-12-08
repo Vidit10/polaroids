@@ -22,6 +22,7 @@ const ROOT = __dirname;
 const PHOTOS_DIR = path.join(ROOT, 'photos');
 const MANIFEST = path.join(ROOT, 'photos.json');
 const CAPTIONS = path.join(ROOT, 'captions.json');
+const FRAMES = path.join(ROOT, 'frames.json');
 const BASE_PORT = Number(process.env.PORT) || 5173;
 const MAX_UPLOAD = 80 * 1024 * 1024;
 
@@ -144,21 +145,29 @@ async function listPhotos() {
 async function writeManifest() {
   const photos = await listPhotos();
   const captions = await readCaptions();
+  const frames = await readFrames();
 
   const merged = photos.map((photo) => {
     const entry = captions[photo.name];
-    return entry ? { ...photo, place: entry.place || '', note: entry.note || '' } : photo;
+    const frame = frames[photo.name];
+    const out = { ...photo };
+    if (entry) {
+      out.place = entry.place || '';
+      out.note = entry.note || '';
+    }
+    if (frame) out.frame = frame;
+    return out;
   });
 
   await fsp.writeFile(MANIFEST, JSON.stringify({ photos: merged }, null, 2) + '\n', 'utf8');
   return photos;
 }
 
-/* ------------------------------------------------------------------ captions */
+/* ------------------------------------------------------------- sidecar files */
 
-async function readCaptions() {
+async function readJsonFile(file) {
   try {
-    const raw = await fsp.readFile(CAPTIONS, 'utf8');
+    const raw = await fsp.readFile(file, 'utf8');
     const data = JSON.parse(raw);
     if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
     return data;
@@ -167,9 +176,14 @@ async function readCaptions() {
   }
 }
 
-async function writeCaptions(data) {
-  await fsp.writeFile(CAPTIONS, JSON.stringify(data, null, 2) + '\n', 'utf8');
+async function writeJsonFile(file, data) {
+  await fsp.writeFile(file, JSON.stringify(data, null, 2) + '\n', 'utf8');
 }
+
+const readCaptions = () => readJsonFile(CAPTIONS);
+const writeCaptions = (data) => writeJsonFile(CAPTIONS, data);
+const readFrames = () => readJsonFile(FRAMES);
+const writeFrames = (data) => writeJsonFile(FRAMES, data);
 
 /** Trim, collapse whitespace and cap the length of a caption field. */
 function cleanText(value) {
@@ -220,6 +234,44 @@ async function handleCaptionSave(req, res) {
   await writeManifest();
 
   return sendJson(res, 200, { name, place, note });
+}
+
+/** Clamp a frame to sane values; null means "no adjustment". */
+function cleanFrame(value) {
+  if (!value || typeof value !== 'object') return null;
+
+  const zoom = Number(value.zoom);
+  const x = Number(value.x);
+  const y = Number(value.y);
+  if (!Number.isFinite(zoom) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+
+  const frame = {
+    zoom: Math.min(4, Math.max(1, Math.round(zoom * 1000) / 1000)),
+    x: Math.min(100, Math.max(-100, Math.round(x * 100) / 100)),
+    y: Math.min(100, Math.max(-100, Math.round(y * 100) / 100)),
+  };
+
+  if (frame.zoom === 1 && frame.x === 0 && frame.y === 0) return null;
+  return frame;
+}
+
+async function handleFrameSave(req, res) {
+  const payload = await readJsonBody(req, 16 * 1024);
+  if (!payload || typeof payload !== 'object') return send(res, 400, 'Bad request');
+
+  const name = sanitizeName(payload.name);
+  if (!name) return send(res, 400, 'Missing file name');
+
+  const frame = cleanFrame(payload.frame);
+  const frames = await readFrames();
+
+  if (frame) frames[name] = frame;
+  else delete frames[name];
+
+  await writeFrames(frames);
+  await writeManifest();
+
+  return sendJson(res, 200, { name, frame: frames[name] || null });
 }
 
 /* ------------------------------------------------------------------- upload */
@@ -353,6 +405,16 @@ async function handle(req, res) {
     }
     if (req.method === 'POST') {
       return handleCaptionSave(req, res);
+    }
+    return send(res, 405, 'Method not allowed', { Allow: 'GET, HEAD, POST' });
+  }
+
+  if (pathname === '/api/frames') {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      return sendJson(res, 200, { frames: await readFrames() });
+    }
+    if (req.method === 'POST') {
+      return handleFrameSave(req, res);
     }
     return send(res, 405, 'Method not allowed', { Allow: 'GET, HEAD, POST' });
   }
