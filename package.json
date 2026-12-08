@@ -1,0 +1,9 @@
+{
+  "name": "polaroids",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A quiet, scroll-driven polaroid carousel for a local photo folder.",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

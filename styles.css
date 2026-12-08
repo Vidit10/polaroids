@@ -1,0 +1,736 @@
+/* ==========================================================================
+   Polaroids — a quiet, scroll-driven polaroid carousel
+   ========================================================================== */
+
+:root {
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --dur: 620ms;
+
+  /* Card width: fits the smallest viewport axis, capped, and never taller
+     than the space left between the header and the tick rail. */
+  --card-w: min(78vmin, 460px, calc((100vh - 150px) * 0.822));
+  --card-w: min(78vmin, 460px, calc((100dvh - 150px) * 0.822));
+
+  --paper: #fffdf8;
+  --paper-edge: rgba(0, 0, 0, 0.07);
+  --ink: #46423a;
+  --ink-soft: #6f6a60;
+  --ink-faint: #9c968b;
+
+  --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+html[data-theme="dark"] {
+  --bg: #0d0d0f;
+  --panel: #17171a;
+  --fg: #eae7e0;
+  --fg-soft: #8d8880;
+  --line: rgba(234, 231, 224, 0.16);
+  --glow: rgba(255, 255, 255, 0.06);
+  --glow-2: rgba(255, 255, 255, 0.028);
+  --vignette: rgba(0, 0, 0, 0.66);
+  --grain: 0.055;
+  --card-shadow:
+    0 1px 1px rgba(0, 0, 0, 0.55),
+    0 8px 16px -8px rgba(0, 0, 0, 0.7),
+    0 32px 56px -28px rgba(0, 0, 0, 0.85);
+  --card-shadow-active:
+    0 2px 2px rgba(0, 0, 0, 0.5),
+    0 14px 26px -10px rgba(0, 0, 0, 0.65),
+    0 48px 80px -36px rgba(0, 0, 0, 0.9);
+}
+
+html[data-theme="light"] {
+  --bg: #e9e5dc;
+  --panel: #fbf9f4;
+  --fg: #1d1b18;
+  --fg-soft: #7c766a;
+  --line: rgba(29, 27, 24, 0.16);
+  --glow: rgba(255, 255, 255, 0.8);
+  --glow-2: rgba(150, 130, 100, 0.1);
+  --vignette: rgba(124, 108, 82, 0.16);
+  --grain: 0.04;
+  --card-shadow:
+    0 1px 1px rgba(74, 62, 44, 0.1),
+    0 8px 14px -8px rgba(74, 62, 44, 0.26),
+    0 28px 48px -28px rgba(74, 62, 44, 0.34);
+  --card-shadow-active:
+    0 2px 2px rgba(74, 62, 44, 0.1),
+    0 12px 22px -10px rgba(74, 62, 44, 0.24),
+    0 40px 70px -34px rgba(74, 62, 44, 0.36);
+}
+
+/* --------------------------------------------------------------------------
+   Base
+   -------------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+html {
+  scroll-behavior: auto;
+  overscroll-behavior: none;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  transition: background-color 0.55s var(--ease), color 0.55s var(--ease);
+}
+
+/* Soft light on the "table" plus a vignette, both behind the photos. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(78% 64% at 50% 44%, transparent 40%, var(--vignette) 100%),
+    radial-gradient(92% 72% at 50% -16%, var(--glow) 0%, transparent 62%),
+    radial-gradient(120% 90% at 50% 116%, var(--glow-2) 0%, transparent 58%);
+}
+
+/* Film grain over everything, very faint. */
+.grain {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  opacity: var(--grain);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+}
+
+/* --------------------------------------------------------------------------
+   Head-up display
+   -------------------------------------------------------------------------- */
+
+.hud {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: max(18px, env(safe-area-inset-top)) clamp(18px, 4vw, 40px) 0;
+  pointer-events: none;
+}
+
+.hud > * {
+  pointer-events: auto;
+}
+
+.hud__brand {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.36em;
+  text-transform: uppercase;
+  color: var(--fg);
+  opacity: 0.78;
+}
+
+.hud__right {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2.4vw, 22px);
+}
+
+.hud__count {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-soft);
+}
+
+.hud__slash {
+  opacity: 0.45;
+}
+
+.hud__tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg-soft);
+  cursor: pointer;
+  transition:
+    color 0.3s var(--ease),
+    border-color 0.3s var(--ease),
+    background-color 0.3s var(--ease),
+    transform 0.3s var(--ease);
+}
+
+.icon-btn:hover {
+  color: var(--fg);
+  border-color: var(--fg-soft);
+}
+
+.icon-btn:active {
+  transform: scale(0.94);
+}
+
+.icon-btn:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 3px;
+}
+
+.icon-btn svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+.icon-btn.is-on {
+  color: var(--fg);
+  border-color: var(--fg);
+  background: var(--line);
+}
+
+/* Show the theme you would switch *to*. */
+html[data-theme="dark"] .theme__moon,
+html[data-theme="light"] .theme__sun {
+  display: none;
+}
+
+/* --------------------------------------------------------------------------
+   Deck
+   -------------------------------------------------------------------------- */
+
+.deck {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  height: 100vh;
+  height: 100dvh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.deck::-webkit-scrollbar {
+  display: none;
+}
+
+.slide {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: clamp(52px, 8vh, 88px) 20px clamp(66px, 10vh, 104px);
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+
+/* --------------------------------------------------------------------------
+   The polaroid
+   -------------------------------------------------------------------------- */
+
+.polaroid {
+  position: relative;
+  width: var(--card-w);
+  padding: calc(var(--card-w) * 0.051) calc(var(--card-w) * 0.051) calc(var(--card-w) * 0.267);
+  background: var(--paper);
+  border-radius: 2px;
+  box-shadow: var(--card-shadow);
+  transform: rotate(var(--tilt, 0deg)) scale(0.93);
+  transform-origin: 50% 55%;
+  opacity: 0.5;
+  transition:
+    transform var(--dur) var(--ease),
+    opacity var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.slide.is-active .polaroid {
+  transform: rotate(calc(var(--tilt, 0deg) * 0.25)) scale(1);
+  opacity: 1;
+  box-shadow: var(--card-shadow-active);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .slide.is-active .polaroid:hover {
+    transform: rotate(calc(var(--tilt, 0deg) * 0.25)) scale(1.014);
+  }
+}
+
+.polaroid__photo {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  isolation: isolate;
+  background: #d5cfc4;
+  box-shadow: inset 0 0 0 1px var(--paper-edge);
+}
+
+.polaroid__photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: var(--photo-filter, none);
+  transition: filter 0.45s var(--ease);
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+/* --------------------------------------------------------------------------
+   Print looks — optional layers over the photo, never over the paper frame
+   -------------------------------------------------------------------------- */
+
+/* Colour cast + highlight bloom, blended into the image. */
+.polaroid__photo::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: soft-light;
+  transition: opacity 0.45s var(--ease);
+  background:
+    radial-gradient(78% 60% at 50% 24%, rgba(255, 226, 168, 0.9), rgba(255, 226, 168, 0) 62%),
+    linear-gradient(168deg, rgba(255, 184, 100, 0.6) 0%, rgba(255, 255, 255, 0) 46%, rgba(56, 126, 158, 0.55) 100%);
+}
+
+/* Vignette + milky lift, so the blacks sit like a print instead of a screen. */
+.polaroid__photo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s var(--ease);
+  background:
+    radial-gradient(118% 108% at 50% 44%, rgba(0, 0, 0, 0) 40%, rgba(44, 31, 17, 0.34) 100%),
+    linear-gradient(rgba(255, 246, 228, 0.09), rgba(255, 246, 228, 0.09));
+}
+
+html.look-film {
+  --photo-filter: contrast(0.87) brightness(1.06) saturate(0.8) sepia(0.2);
+}
+
+html.look-bw {
+  --photo-filter: grayscale(1) contrast(1.04) brightness(1.02);
+}
+
+/* Both at once: a faded monochrome print. */
+html.look-film.look-bw {
+  --photo-filter: grayscale(1) contrast(0.97) brightness(1.04);
+}
+
+html.look-film:not(.look-bw) .polaroid__photo::before {
+  opacity: 1;
+}
+
+html.look-film .polaroid__photo::after,
+html.look-bw .polaroid__photo::after {
+  opacity: 1;
+}
+
+.polaroid__caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--card-w) * 0.267);
+  overflow: hidden;
+}
+
+.polaroid__caption-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--card-w) * 0.012);
+  width: 100%;
+  height: 100%;
+  padding: calc(var(--card-w) * 0.03) 9%;
+  border: 0;
+  border-radius: 1px;
+  background: none;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 0.25s var(--ease);
+}
+
+.slide.is-active .polaroid__caption-btn:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.polaroid__caption-btn:focus-visible {
+  outline: 1px solid var(--ink-soft);
+  outline-offset: -3px;
+}
+
+.polaroid__place {
+  max-width: 100%;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: clamp(11px, calc(var(--card-w) * 0.036), 17px);
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.polaroid__note {
+  display: -webkit-box;
+  max-width: 100%;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: clamp(9px, calc(var(--card-w) * 0.028), 13px);
+  line-height: 1.25;
+  color: var(--ink-soft);
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.polaroid__date {
+  font-family: var(--sans);
+  font-style: normal;
+  font-size: clamp(7px, calc(var(--card-w) * 0.019), 9px);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+
+/* No caption yet — the date carries the border on its own. */
+.polaroid__date.is-main {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: clamp(11px, calc(var(--card-w) * 0.036), 17px);
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: var(--ink);
+}
+
+/* --------------------------------------------------------------------------
+   Tick rail + hint
+   -------------------------------------------------------------------------- */
+
+.ticks {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 12px;
+  transform: translateX(-50%);
+}
+
+.ticks[hidden] {
+  display: none;
+}
+
+.tick {
+  position: relative;
+  width: 14px;
+  height: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: var(--fg);
+  opacity: 0.22;
+  cursor: pointer;
+  transition: opacity 0.35s var(--ease), width 0.35s var(--ease);
+}
+
+.tick::before {
+  content: "";
+  position: absolute;
+  inset: -11px -3px;
+}
+
+.tick:hover {
+  opacity: 0.5;
+}
+
+.tick.is-on {
+  width: 26px;
+  opacity: 0.9;
+}
+
+.tick:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 4px;
+}
+
+.hint {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 36px);
+  z-index: 4;
+  margin: 0;
+  font-size: 10px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--fg-soft);
+  opacity: 0.85;
+  transform: translateX(-50%);
+  pointer-events: none;
+  transition: opacity 0.6s var(--ease), transform 0.6s var(--ease);
+}
+
+.hint.is-hidden {
+  opacity: 0;
+  transform: translate(-50%, 8px);
+}
+
+/* --------------------------------------------------------------------------
+   Status (loading / empty / error)
+   -------------------------------------------------------------------------- */
+
+.status {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  background: var(--bg);
+  color: var(--fg-soft);
+  font-size: 13px;
+  line-height: 1.75;
+  text-align: center;
+}
+
+.status[hidden] {
+  display: none;
+}
+
+.status__inner {
+  max-width: 46ch;
+}
+
+.status strong {
+  display: block;
+  margin-bottom: 10px;
+  font-family: var(--serif);
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  color: var(--fg);
+}
+
+.status code {
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--line);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--fg);
+}
+
+/* --------------------------------------------------------------------------
+   Toast
+   -------------------------------------------------------------------------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  top: max(62px, calc(env(safe-area-inset-top) + 54px));
+  z-index: 8;
+  margin: 0;
+  padding: 8px 15px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, -6px);
+  pointer-events: none;
+  transition: opacity 0.3s var(--ease), transform 0.3s var(--ease);
+}
+
+.toast.is-on {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* --------------------------------------------------------------------------
+   Caption editor
+   -------------------------------------------------------------------------- */
+
+.editor {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 46px);
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 36px));
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 20px 44px -22px rgba(0, 0, 0, 0.55);
+  transform: translateX(-50%);
+}
+
+.editor[hidden] {
+  display: none;
+}
+
+.editor__input {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.editor__input::placeholder {
+  color: var(--fg-soft);
+  font-style: italic;
+  opacity: 0.75;
+}
+
+.editor__input:focus {
+  outline: none;
+  border-color: var(--fg-soft);
+}
+
+.editor__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.editor__btn {
+  padding: 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-soft);
+  font-family: var(--sans);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.25s var(--ease), border-color 0.25s var(--ease);
+}
+
+.editor__btn:hover {
+  color: var(--fg);
+  border-color: var(--fg-soft);
+}
+
+.editor__btn:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.editor__btn--save {
+  color: var(--fg);
+  border-color: var(--fg-soft);
+}
+
+/* --------------------------------------------------------------------------
+   Drop zone
+   -------------------------------------------------------------------------- */
+
+.dropzone {
+  position: fixed;
+  inset: 0;
+  z-index: 7;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.22s var(--ease), visibility 0.22s;
+}
+
+.dropzone.is-on {
+  opacity: 0.96;
+  visibility: visible;
+}
+
+.dropzone span {
+  padding: 24px 36px;
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+  font-size: 11px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--fg);
+}
+
+/* --------------------------------------------------------------------------
+   Reduced motion
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .polaroid,
+  .slide.is-active .polaroid,
+  .slide.is-active .polaroid:hover {
+    transform: none;
+    transition: opacity 0.2s linear;
+  }
+
+  .hint {
+    transition: opacity 0.2s linear;
+  }
+}

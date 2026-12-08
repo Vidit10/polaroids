@@ -1,0 +1,31 @@
+# Your photos — personal content, never commit
+photos/*
+!photos/.gitkeep
+
+# Generated from the photos folder on every server start
+photos.json
+
+# Logs
+*.log
+
+# Dependencies
+node_modules/
+
+# OS junk
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+desktop.ini
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local scratch (headless browser dumps, temp profiles)
+.chrome-*/
+.tmpchrome/

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Polaroids</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='3' fill='%23f7f5f0'/%3E%3Crect x='4' y='4' width='24' height='17' fill='%232b2926'/%3E%3C/svg%3E" />
+
+  <script>
+    // Set the theme before first paint so there is no flash.
+    (function () {
+      try {
+        var saved = localStorage.getItem('polaroids:theme');
+        var t = saved || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.dataset.theme = t;
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) meta.setAttribute('content', t);
+        if (localStorage.getItem('polaroids:film') === '1') document.documentElement.classList.add('look-film');
+        if (localStorage.getItem('polaroids:bw') === '1') document.documentElement.classList.add('look-bw');
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="hud">
+    <h1 class="hud__brand">Polaroids</h1>
+
+    <div class="hud__right">
+      <p class="hud__count">
+        <span id="count-current">00</span>
+        <span class="hud__slash" aria-hidden="true">/</span>
+        <span id="count-total">00</span>
+      </p>
+
+      <div class="hud__tools">
+        <button class="icon-btn" id="look-film" type="button" aria-pressed="false" aria-label="Polaroid film look" title="Film look">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3.6" y="3.6" width="16.8" height="16.8" rx="1.6" />
+            <rect x="6.6" y="6.6" width="10.8" height="8.4" rx="0.6" />
+          </svg>
+        </button>
+
+        <button class="icon-btn" id="look-bw" type="button" aria-pressed="false" aria-label="Black and white" title="Black and white">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.4" />
+            <path d="M12 3.6a8.4 8.4 0 0 1 0 16.8Z" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
+
+        <button class="icon-btn theme" id="theme-toggle" type="button" aria-label="Switch theme">
+          <svg class="theme__sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.1" />
+            <path d="M12 2.7v2.1M12 19.2v2.1M2.7 12h2.1M19.2 12h2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M18.5 5.5L17 7M7 17l-1.5 1.5" />
+          </svg>
+          <svg class="theme__moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20.4 14.7A8.6 8.6 0 1 1 9.3 3.6a6.9 6.9 0 0 0 11.1 11.1Z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="deck" id="deck" aria-label="Photo carousel"></main>
+
+  <p class="hint" id="hint" aria-hidden="true">Scroll</p>
+  <nav class="ticks" id="ticks" aria-label="Photo navigation"></nav>
+
+  <div class="status" id="status" role="status">Loading&hellip;</div>
+  <p class="toast" id="toast" role="status" aria-live="polite"></p>
+
+  <form class="editor" id="editor" hidden>
+    <input
+      class="editor__input"
+      id="editor-place"
+      type="text"
+      maxlength="48"
+      placeholder="Place — Marina Beach"
+      aria-label="Place"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <input
+      class="editor__input"
+      id="editor-note"
+      type="text"
+      maxlength="80"
+      placeholder="Note — the day we got lost"
+      aria-label="Note"
+      autocomplete="off"
+    />
+    <div class="editor__actions">
+      <button class="editor__btn" id="editor-cancel" type="button">Cancel</button>
+      <button class="editor__btn editor__btn--save" type="submit">Save</button>
+    </div>
+  </form>
+
+  <div class="dropzone" id="dropzone" aria-hidden="true"><span>Drop to add photos</span></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
