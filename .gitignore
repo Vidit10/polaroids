@@ -33,3 +33,7 @@ desktop.ini
 # Local scratch (headless browser dumps, temp profiles)
 .chrome-*/
 .tmpchrome/
+
+# Vercel CLI
+.vercel
+.env*

@@ -142,6 +142,15 @@ npm run build     # the same command Vercel runs
 `photos/` + `captions.json` + `frames.json`. Deploy with the Vercel CLI or by
 connecting the repo — no environment variables, no functions, no database.
 
+Two things in this repo exist purely to keep Vercel from guessing wrong:
+
+- `vercel.json` sets `"framework": null`. Without it Vercel's auto-detection can
+  pick the **Node** preset (it sees `server.js` in the repo) and then treat a
+  client file as a server entrypoint, which fails at runtime with
+  `FUNCTION_INVOCATION_FAILED`.
+- The client script is `polaroids.js`, not `app.js`, because `app.js` is a
+  conventional Node entrypoint name and gets picked up the same way.
+
 On the deployed site there is no server, so:
 
 - the shared gallery comes from the baked `photos.json`
@@ -197,7 +206,7 @@ docker run -p 8080:5173 \
 ```
 index.html    markup
 styles.css    all styling, both themes
-app.js        carousel, theming, captions, framing, local uploads
+polaroids.js  carousel, theming, captions, framing, local uploads
 server.js     local authoring server (static files + read/write endpoints)
 lib/gallery.js  photo listing and manifest building, shared by both
 build.js      static build for Vercel — writes dist/

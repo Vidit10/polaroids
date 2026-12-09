@@ -19,7 +19,7 @@ const ROOT = __dirname;
 const OUT = path.join(ROOT, 'dist');
 const PHOTOS_DIR = path.join(ROOT, 'photos');
 
-const CLIENT_FILES = ['index.html', 'styles.css', 'app.js'];
+const CLIENT_FILES = ['index.html', 'styles.css', 'polaroids.js'];
 
 async function main() {
   await fsp.rm(OUT, { recursive: true, force: true });
