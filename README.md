@@ -29,7 +29,7 @@ served to everyone who opens the site.
 
 Ordering is chronological, taken from the `YYYYMMDD_HHMMSS` in the filename
 (`20261018_112943.jpg` → 18 Oct 2026). Files without a date fall back to their
-modification time. That date is also printed on the polaroid's bottom border.
+modification time, and their border starts blank — nothing is invented for them.
 
 **A visitor's own photos** — drag images onto the page, or press the `+` button.
 These never reach the server: they are resized to fit 1800px, stored in the
@@ -38,14 +38,15 @@ and can be removed again from their caption panel.
 
 ## Captions
 
-Click the white border under a photo to write on it. Two fields:
+Click the white border under a photo to write on it. Three fields:
 
+- **Date** — pre-filled from the filename when it has one, e.g. `18 Oct 2026`
 - **Place** — where it was, e.g. `Marina Beach`
 - **Note** — anything you like, e.g. `the day we got lost`
 
-`Enter` saves, `Esc` or a click elsewhere cancels. Clearing both removes the
-caption. The date is read from the filename and always printed as a small stamp;
-the place and note sit above it in the same italic serif.
+`Enter` saves, `Esc` or a click elsewhere cancels. Clear a field to drop that
+line. A photo whose filename carries no date starts with a blank border rather
+than a generated "No. 1" — write whatever you like on it.
 
 Captions live in `captions.json`, keyed by filename, so you can also write them
 by hand:
@@ -53,6 +54,7 @@ by hand:
 ```json
 {
   "20261018_112943.jpg": {
+    "date": "18 Oct 2026",
     "place": "Marina Beach",
     "note": "the day we got lost"
   }
@@ -85,6 +87,12 @@ Framing is stored in `frames.json`:
 `x` and `y` are percentages of the frame; `zoom` is 1–4. Photos a visitor added
 themselves keep their framing in the browser too.
 
+## Saving a PNG
+
+The download button in a photo's corner renders the whole polaroid — paper,
+cropped photo, print look and caption — to a 1000×1216 PNG and saves it. What you
+see is what you get: the film and B&W toggles and the frame crop are baked in.
+
 ## Controls
 
 | Input | Action |
@@ -95,6 +103,7 @@ themselves keep their framing in the browser too.
 | Tick rail | jump to a photo |
 | Caption | click to edit place and note |
 | Crop button | drag and zoom the photo in its frame |
+| Download button | save the polaroid as a PNG |
 | Film button | polaroid print look |
 | B&W button | black and white |
 | Date button | show or hide the date stamp |

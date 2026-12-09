@@ -20,6 +20,7 @@
   const dateBtn = document.getElementById('look-date');
   const toastEl = document.getElementById('toast');
   const editorEl = document.getElementById('editor');
+  const editorDate = document.getElementById('editor-date');
   const editorPlace = document.getElementById('editor-place');
   const editorNote = document.getElementById('editor-note');
   const editorCancel = document.getElementById('editor-cancel');
@@ -65,18 +66,21 @@
     return deck.clientHeight || window.innerHeight || 1;
   }
 
-  /** Pull a YYYYMMDD date out of a filename and render it as "18 Oct 2026". */
-  function captionFor(name, i) {
+  /**
+   * Pull a YYYYMMDD date out of a filename and render it as "18 Oct 2026".
+   * Returns '' when the name carries no date — the border is left blank so the
+   * owner can write their own line instead of a generated "No. 1".
+   */
+  function captionFor(name) {
     const m = /(20\d{2})(\d{2})(\d{2})/.exec(name || '');
-    if (m) {
-      const y = Number(m[1]);
-      const mo = Number(m[2]);
-      const d = Number(m[3]);
-      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
-        return `${d} ${MONTHS[mo - 1]} ${y}`;
-      }
-    }
-    return `No. ${pad(i + 1)}`;
+    if (!m) return '';
+
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+
+    return `${d} ${MONTHS[mo - 1]} ${y}`;
   }
 
   /** Deterministic, evenly spread tilt in [-2.1deg, 2.1deg]. */
@@ -87,7 +91,8 @@
   }
 
   function altFor(photo) {
-    return ['Polaroid', photo.place, photo.note, photo.date].filter(Boolean).join(', ');
+    const parts = [photo.place, photo.note, photo.date].filter(Boolean);
+    return parts.length ? 'Polaroid, ' + parts.join(', ') : 'Polaroid photo';
   }
 
   /* ------------------------------------------------------------- frame maths */
@@ -225,6 +230,7 @@
         blob: record.blob,
         url: URL.createObjectURL(record.blob),
         addedAt: record.addedAt || 0,
+        date: typeof record.date === 'string' ? record.date : undefined,
         place: typeof record.place === 'string' ? record.place : '',
         note: typeof record.note === 'string' ? record.note : '',
         frame: normalizeFrame(record.frame),
@@ -253,6 +259,7 @@
     // Keep the in-memory server list in step so a later rebuild keeps the edit.
     const target = state.serverPhotos.find((item) => item.name === photo.name);
     if (target) {
+      target.date = photo.date;
       target.place = photo.place;
       target.note = photo.note;
       target.frame = photo.frame;
@@ -260,6 +267,7 @@
 
     return dbPut(DB_OVERRIDES, {
       name: photo.name,
+      date: photo.date,
       place: photo.place,
       note: photo.note,
       frame: photo.frame,
@@ -275,6 +283,7 @@
 
       return {
         ...photo,
+        date: typeof override.date === 'string' ? override.date : photo.date,
         place: typeof override.place === 'string' ? override.place : photo.place,
         note: typeof override.note === 'string' ? override.note : photo.note,
         frame: hasFrame ? normalizeFrame(override.frame) : photo.frame,
@@ -375,6 +384,11 @@
 
   /* ----------------------------------------------------------------- render */
 
+  /** True when the border has nothing written on it yet. */
+  function captionIsEmpty(photo) {
+    return !photo.place && !photo.note && !photo.date;
+  }
+
   /** The lines written on the polaroid's bottom border. */
   function buildCaption(photo) {
     const frag = document.createDocumentFragment();
@@ -394,10 +408,12 @@
       frag.appendChild(note);
     }
 
-    const date = document.createElement('span');
-    date.className = hasCaption ? 'polaroid__date' : 'polaroid__date is-main';
-    date.textContent = photo.date;
-    frag.appendChild(date);
+    if (photo.date) {
+      const date = document.createElement('span');
+      date.className = hasCaption ? 'polaroid__date' : 'polaroid__date is-main';
+      date.textContent = photo.date;
+      frag.appendChild(date);
+    }
 
     return frag;
   }
@@ -443,6 +459,17 @@
           '<path d="M6.5 2.5v15h15" /><path d="M2.5 6.5h15v15" /></svg>';
         frame.appendChild(frameBtn);
 
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'polaroid__save-btn';
+        saveBtn.dataset.index = String(i);
+        saveBtn.title = 'Download as PNG';
+        saveBtn.setAttribute('aria-label', 'Download as PNG');
+        saveBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M12 3.5v10.5" /><path d="M7.8 10.2 12 14.4l4.2-4.2" /><path d="M4.6 18.6h14.8" /></svg>';
+        frame.appendChild(saveBtn);
+
         const caption = document.createElement('figcaption');
         caption.className = 'polaroid__caption';
 
@@ -451,6 +478,7 @@
         captionBtn.className = 'polaroid__caption-btn';
         captionBtn.dataset.index = String(i);
         captionBtn.title = 'Add or edit a caption';
+        captionBtn.classList.toggle('is-empty', captionIsEmpty(photo));
         captionBtn.appendChild(buildCaption(photo));
 
         caption.appendChild(captionBtn);
@@ -500,7 +528,10 @@
 
     deck.querySelectorAll(`.slide[data-index="${index}"]`).forEach((slide) => {
       const btn = slide.querySelector('.polaroid__caption-btn');
-      if (btn) btn.replaceChildren(buildCaption(photo));
+      if (btn) {
+        btn.replaceChildren(buildCaption(photo));
+        btn.classList.toggle('is-empty', captionIsEmpty(photo));
+      }
 
       const img = slide.querySelector('img');
       if (img) img.alt = photo.alt;
@@ -793,6 +824,7 @@
           source: 'server',
           url: item.url,
           name,
+          date: typeof entry.date === 'string' ? entry.date : undefined,
           place: typeof entry.place === 'string' ? entry.place.trim() : '',
           note: typeof entry.note === 'string' ? entry.note.trim() : '',
           frame: normalizeFrame((frames && frames[name]) || item.frame),
@@ -802,8 +834,8 @@
 
   /** Stamp the display date and alt text once the final order is known. */
   function finalize(list) {
-    return list.map((photo, i) => {
-      const date = captionFor(photo.name, i);
+    return list.map((photo) => {
+      const date = photo.date === undefined ? captionFor(photo.name) : photo.date;
       return { ...photo, date, alt: altFor({ place: photo.place, note: photo.note, date }) };
     });
   }
@@ -1016,12 +1048,16 @@
     if (!photo) return;
 
     editingIndex = index;
+    editorDate.value = photo.date || '';
     editorPlace.value = photo.place;
     editorNote.value = photo.note;
     editorRemove.hidden = photo.source !== 'local';
     editorEl.hidden = false;
-    editorPlace.focus();
-    editorPlace.select();
+
+    // Start in the first empty field, so a blank border is quick to fill.
+    const target = !photo.date ? editorDate : !photo.place ? editorPlace : editorNote;
+    target.focus();
+    target.select();
   }
 
   function closeEditor() {
@@ -1037,6 +1073,7 @@
       type: photo.blob ? photo.blob.type : 'image/jpeg',
       blob: photo.blob,
       addedAt: photo.addedAt,
+      date: photo.date,
       place: photo.place,
       note: photo.note,
       frame: photo.frame,
@@ -1067,7 +1104,7 @@
       const res = await fetch('api/captions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: photo.name, place: photo.place, note: photo.note }),
+        body: JSON.stringify({ name: photo.name, date: photo.date, place: photo.place, note: photo.note }),
       });
       return res.ok;
     } catch (err) {
@@ -1086,21 +1123,24 @@
       return;
     }
 
+    const date = editorDate.value.trim();
     const place = editorPlace.value.trim();
     const note = editorNote.value.trim();
-    const previous = { place: photo.place, note: photo.note };
+    const previous = { date: photo.date, place: photo.place, note: photo.note };
 
     closeEditor();
 
+    photo.date = date;
     photo.place = place;
     photo.note = note;
     refreshCaption(index);
 
     if (await persistCaption(photo)) {
-      toast(place || note ? 'Caption saved' : 'Caption cleared');
+      toast(date || place || note ? 'Caption saved' : 'Caption cleared');
       return;
     }
 
+    photo.date = previous.date;
     photo.place = previous.place;
     photo.note = previous.note;
     refreshCaption(index);
@@ -1382,6 +1422,231 @@
   });
 
   framerDone.addEventListener('click', exitFrame);
+
+  /* ----------------------------------------------------------------- export */
+
+  const EXPORT_WIDTH = 1000;
+
+  /** Shorten a line with an ellipsis so it fits. */
+  function fitText(ctx, text, maxWidth) {
+    if (ctx.measureText(text).width <= maxWidth) return text;
+
+    let out = text;
+    while (out.length > 1 && ctx.measureText(out + '…').width > maxWidth) {
+      out = out.slice(0, -1);
+    }
+    return out.trimEnd() + '…';
+  }
+
+  /** Break a line into at most `maxLines` lines, ellipsising the overflow. */
+  function wrapText(ctx, text, maxWidth, maxLines) {
+    const words = text.split(/\s+/).filter(Boolean);
+    const lines = [];
+    let line = '';
+
+    for (let i = 0; i < words.length; i++) {
+      const next = line ? line + ' ' + words[i] : words[i];
+
+      if (ctx.measureText(next).width <= maxWidth || !line) {
+        line = next;
+        continue;
+      }
+
+      lines.push(line);
+      line = words[i];
+
+      if (lines.length === maxLines - 1) {
+        lines.push(fitText(ctx, words.slice(i).join(' '), maxWidth));
+        return lines;
+      }
+    }
+
+    if (line) lines.push(line);
+    return lines;
+  }
+
+  /** Paint the border text onto the exported canvas. */
+  function drawCaption(ctx, photo, width, pad, size, bottom) {
+    const serif = 'Georgia, "Times New Roman", serif';
+    const sans = '"Segoe UI", Helvetica, Arial, sans-serif';
+
+    const placeSize = width * 0.036;
+    const noteSize = width * 0.028;
+    const dateSize = width * 0.019;
+    const gap = width * 0.012;
+    const maxWidth = width * 0.82;
+    const hasCaption = Boolean(photo.place || photo.note);
+
+    const blocks = [];
+
+    if (photo.place) {
+      const font = `italic ${placeSize}px ${serif}`;
+      ctx.font = font;
+      blocks.push({ font, lines: [fitText(ctx, photo.place, maxWidth)], size: placeSize, color: '#46423a', height: 1.15 });
+    }
+
+    if (photo.note) {
+      const font = `italic ${noteSize}px ${serif}`;
+      ctx.font = font;
+      blocks.push({ font, lines: wrapText(ctx, photo.note, maxWidth, 2), size: noteSize, color: '#6f6a60', height: 1.25 });
+    }
+
+    if (photo.date) {
+      if (hasCaption) {
+        const font = `500 ${dateSize}px ${sans}`;
+        blocks.push({
+          font,
+          lines: [photo.date.toUpperCase()],
+          size: dateSize,
+          color: '#9c968b',
+          height: 1,
+          tracking: dateSize * 0.18,
+        });
+      } else {
+        const font = `italic ${placeSize}px ${serif}`;
+        ctx.font = font;
+        blocks.push({ font, lines: [photo.date], size: placeSize, color: '#46423a', height: 1.15 });
+      }
+    }
+
+    if (blocks.length === 0) return;
+
+    const total =
+      blocks.reduce((sum, block) => sum + block.lines.length * block.size * block.height, 0) +
+      gap * (blocks.length - 1);
+
+    let y = pad + size + (bottom - total) / 2;
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+
+    blocks.forEach((block, index) => {
+      ctx.font = block.font;
+      ctx.fillStyle = block.color;
+      if ('letterSpacing' in ctx) ctx.letterSpacing = (block.tracking || 0).toFixed(1) + 'px';
+
+      block.lines.forEach((line) => {
+        ctx.fillText(line, width / 2, y);
+        y += block.size * block.height;
+      });
+
+      if (index < blocks.length - 1) y += gap;
+    });
+
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  }
+
+  /** Render the polaroid — paper, photo, print look and caption — to a PNG. */
+  async function exportPolaroid(photo) {
+    const img = await loadImageElement(photo.url);
+
+    const width = EXPORT_WIDTH;
+    const height = Math.round((width * 107) / 88);
+    const pad = Math.round(width * 0.051);
+    const size = width - pad * 2;
+    const bottom = height - pad - size;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#fffdf8';
+    ctx.fillRect(0, 0, width, height);
+
+    const frame = photo.frame || { zoom: 1, x: 0, y: 0 };
+    const cover = Math.max(size / img.naturalWidth, size / img.naturalHeight);
+    const drawWidth = img.naturalWidth * cover * frame.zoom;
+    const drawHeight = img.naturalHeight * cover * frame.zoom;
+    const centreX = pad + size / 2 + (frame.x / 100) * size;
+    const centreY = pad + size / 2 + (frame.y / 100) * size;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad, pad, size, size);
+    ctx.clip();
+
+    const filter = getComputedStyle(document.documentElement).getPropertyValue('--photo-filter').trim();
+    if (filter && filter !== 'none') ctx.filter = filter;
+    ctx.drawImage(img, centreX - drawWidth / 2, centreY - drawHeight / 2, drawWidth, drawHeight);
+    ctx.filter = 'none';
+
+    const root = document.documentElement;
+    const film = root.classList.contains('look-film');
+    const bw = root.classList.contains('look-bw');
+
+    if (film && !bw) {
+      ctx.globalCompositeOperation = 'soft-light';
+
+      const warm = ctx.createRadialGradient(
+        pad + size * 0.5,
+        pad + size * 0.24,
+        0,
+        pad + size * 0.5,
+        pad + size * 0.24,
+        size * 0.78
+      );
+      warm.addColorStop(0, 'rgba(255, 226, 168, 0.9)');
+      warm.addColorStop(0.62, 'rgba(255, 226, 168, 0)');
+      ctx.fillStyle = warm;
+      ctx.fillRect(pad, pad, size, size);
+
+      const cast = ctx.createLinearGradient(pad, pad, pad + size, pad + size);
+      cast.addColorStop(0, 'rgba(255, 184, 100, 0.6)');
+      cast.addColorStop(0.46, 'rgba(255, 255, 255, 0)');
+      cast.addColorStop(1, 'rgba(56, 126, 158, 0.55)');
+      ctx.fillStyle = cast;
+      ctx.fillRect(pad, pad, size, size);
+
+      ctx.globalCompositeOperation = 'source-over';
+    }
+
+    if (film || bw) {
+      const vignette = ctx.createRadialGradient(
+        pad + size * 0.5,
+        pad + size * 0.44,
+        size * 0.24,
+        pad + size * 0.5,
+        pad + size * 0.44,
+        size * 0.59
+      );
+      vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vignette.addColorStop(1, 'rgba(44, 31, 17, 0.34)');
+      ctx.fillStyle = vignette;
+      ctx.fillRect(pad, pad, size, size);
+
+      ctx.fillStyle = 'rgba(255, 246, 228, 0.09)';
+      ctx.fillRect(pad, pad, size, size);
+    }
+
+    ctx.restore();
+
+    drawCaption(ctx, photo, width, pad, size, bottom);
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('export failed');
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = (photo.name.replace(/\.[^.]+$/, '') || 'polaroid') + '.png';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  deck.addEventListener('click', (event) => {
+    const btn = event.target.closest ? event.target.closest('.polaroid__save-btn') : null;
+    if (!btn) return;
+
+    const photo = state.photos[Number(btn.dataset.index)];
+    if (!photo) return;
+
+    exportPolaroid(photo)
+      .then(() => toast('Saved PNG'))
+      .catch(() => toast('Could not save the PNG'));
+  });
 
   /* ------------------------------------------------------------------- help */
 

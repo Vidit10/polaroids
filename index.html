@@ -111,13 +111,20 @@
       <h3 class="help__head">Writing on a print</h3>
       <p class="help__text">
         Click the white border under a photo to add a <em>place</em> and a <em>note</em>. Enter saves,
-        Esc cancels. Clearing both removes the caption.
+        Esc cancels. Clearing both removes the caption. A photo with no date in its filename starts
+        with a blank border — write whatever you like on it.
       </p>
 
       <h3 class="help__head">Framing a photo</h3>
       <p class="help__text">
         Hover a photo and click the crop button in its corner, then drag it into place and zoom with
         the slider, the scroll wheel or a pinch. Done saves it.
+      </p>
+
+      <h3 class="help__head">Keeping a copy</h3>
+      <p class="help__text">
+        Click the download button on a photo to save it as a PNG — frame, print look and caption
+        included.
       </p>
 
       <h3 class="help__head">Looks</h3>
@@ -168,6 +175,16 @@
   <p class="toast" id="toast" role="status" aria-live="polite"></p>
 
   <form class="editor" id="editor" hidden>
+    <input
+      class="editor__input"
+      id="editor-date"
+      type="text"
+      maxlength="32"
+      placeholder="Date — 18 Oct 2026"
+      aria-label="Date"
+      autocomplete="off"
+      spellcheck="false"
+    />
     <input
       class="editor__input"
       id="editor-place"

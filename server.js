@@ -142,18 +142,20 @@ async function handleCaptionSave(req, res) {
   const name = sanitizeName(payload.name);
   if (!name) return send(res, 400, 'Missing file name');
 
+  const date = cleanText(payload.date);
   const place = cleanText(payload.place);
   const note = cleanText(payload.note);
 
   const captions = await readCaptions();
 
-  if (place === '' && note === '') delete captions[name];
-  else captions[name] = { place, note };
+  // Always store, so clearing the date sticks instead of re-deriving it from
+  // the filename on the next load.
+  captions[name] = { date, place, note };
 
   await writeCaptions(captions);
   await writeManifest();
 
-  return sendJson(res, 200, { name, place, note });
+  return sendJson(res, 200, { name, date, place, note });
 }
 
 /** Clamp a frame to sane values; null means "no adjustment". */

@@ -347,11 +347,11 @@ html[data-theme="light"] .theme__sun {
   user-select: none;
 }
 
-/* Crop button — only on the photo you are looking at. */
-.polaroid__frame-btn {
+/* Photo actions — only on the photo you are looking at. */
+.polaroid__frame-btn,
+.polaroid__save-btn {
   position: absolute;
   top: 8px;
-  right: 8px;
   z-index: 3;
   display: grid;
   place-items: center;
@@ -368,20 +368,32 @@ html[data-theme="light"] .theme__sun {
   transition: opacity 0.25s var(--ease), transform 0.25s var(--ease);
 }
 
-.polaroid__frame-btn svg {
+.polaroid__frame-btn {
+  right: 40px;
+}
+
+.polaroid__save-btn {
+  right: 8px;
+}
+
+.polaroid__frame-btn svg,
+.polaroid__save-btn svg {
   display: block;
   width: 13px;
   height: 13px;
 }
 
 .slide.is-active .polaroid:hover .polaroid__frame-btn,
-.polaroid__frame-btn:focus-visible {
+.slide.is-active .polaroid:hover .polaroid__save-btn,
+.polaroid__frame-btn:focus-visible,
+.polaroid__save-btn:focus-visible {
   opacity: 1;
   transform: scale(1);
 }
 
 @media (hover: none) {
-  .slide.is-active .polaroid__frame-btn {
+  .slide.is-active .polaroid__frame-btn,
+  .slide.is-active .polaroid__save-btn {
     opacity: 1;
     transform: scale(1);
   }
@@ -401,6 +413,7 @@ html.is-framing .slide.is-active .polaroid__photo:active {
 }
 
 html.is-framing .polaroid__frame-btn,
+html.is-framing .polaroid__save-btn,
 html.is-framing .polaroid__caption-btn {
   opacity: 0;
   pointer-events: none;
@@ -495,6 +508,22 @@ html.look-bw .polaroid__photo::after {
 .polaroid__caption-btn:focus-visible {
   outline: 1px solid var(--ink-soft);
   outline-offset: -3px;
+}
+
+/* A blank border hints that it can be written on. */
+.polaroid__caption-btn.is-empty::after {
+  content: "add a caption";
+  font-family: var(--sans);
+  font-size: clamp(7px, calc(var(--card-w) * 0.019), 9px);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  opacity: 0;
+  transition: opacity 0.25s var(--ease);
+}
+
+.slide.is-active .polaroid__caption-btn.is-empty:hover::after {
+  opacity: 1;
 }
 
 .polaroid__place {
