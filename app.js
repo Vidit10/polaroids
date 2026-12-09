@@ -23,6 +23,9 @@
   const editorPlace = document.getElementById('editor-place');
   const editorNote = document.getElementById('editor-note');
   const editorCancel = document.getElementById('editor-cancel');
+  const editorRemove = document.getElementById('editor-remove');
+  const addBtn = document.getElementById('add-toggle');
+  const fileInput = document.getElementById('file-input');
   const helpBtn = document.getElementById('help-toggle');
   const helpEl = document.getElementById('help');
   const helpClose = document.getElementById('help-close');
@@ -40,6 +43,8 @@
 
   const state = {
     photos: [],
+    serverPhotos: [],
+    live: false,   // true when the local authoring server answered
     n: 0,
     raw: 0,        // index inside the 3x list
     index: 0,      // index inside the real list
@@ -134,6 +139,147 @@
 
   function applyFrame(img, frame) {
     img.style.transform = frame ? frameTransform(clampFrame(frame, img)) : '';
+  }
+
+  /* -------------------------------------------------------------- local store */
+
+  const DB_NAME = 'polaroids';
+  const DB_STORE = 'photos';
+  const DB_OVERRIDES = 'overrides';
+  const MAX_EDGE = 1800;
+
+  let dbPromise = null;
+
+  function openDb() {
+    if (dbPromise) return dbPromise;
+
+    dbPromise = new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error('no indexeddb'));
+        return;
+      }
+
+      const request = indexedDB.open(DB_NAME, 2);
+
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(DB_STORE)) {
+          db.createObjectStore(DB_STORE, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(DB_OVERRIDES)) {
+          db.createObjectStore(DB_OVERRIDES, { keyPath: 'name' });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('db failed'));
+    });
+
+    return dbPromise;
+  }
+
+  async function dbAll(store) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction(store, 'readonly').objectStore(store).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async function dbPut(store, record) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(store, 'readwrite');
+      tx.objectStore(store).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function dbDelete(store, id) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(store, 'readwrite');
+      tx.objectStore(store).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  /** Photos this browser has added, oldest first. */
+  async function loadLocalPhotos() {
+    let records;
+    try {
+      records = await dbAll(DB_STORE);
+    } catch (err) {
+      return [];
+    }
+
+    return records
+      .sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0))
+      .map((record) => ({
+        id: 'local:' + record.id,
+        localId: record.id,
+        source: 'local',
+        name: record.name || 'photo.jpg',
+        blob: record.blob,
+        url: URL.createObjectURL(record.blob),
+        addedAt: record.addedAt || 0,
+        place: typeof record.place === 'string' ? record.place : '',
+        note: typeof record.note === 'string' ? record.note : '',
+        frame: normalizeFrame(record.frame),
+      }));
+  }
+
+  /**
+   * Caption and frame edits for shared photos, kept in the browser. Used when
+   * the site is deployed without a server (Vercel), where nothing can be
+   * written back to disk.
+   */
+  async function loadOverrides() {
+    try {
+      const records = await dbAll(DB_OVERRIDES);
+      const map = {};
+      records.forEach((record) => {
+        map[record.name] = record;
+      });
+      return map;
+    } catch (err) {
+      return {};
+    }
+  }
+
+  function saveOverride(photo) {
+    // Keep the in-memory server list in step so a later rebuild keeps the edit.
+    const target = state.serverPhotos.find((item) => item.name === photo.name);
+    if (target) {
+      target.place = photo.place;
+      target.note = photo.note;
+      target.frame = photo.frame;
+    }
+
+    return dbPut(DB_OVERRIDES, {
+      name: photo.name,
+      place: photo.place,
+      note: photo.note,
+      frame: photo.frame,
+    });
+  }
+
+  function applyOverrides(list, overrides) {
+    return list.map((photo) => {
+      const override = overrides[photo.name];
+      if (!override) return photo;
+
+      const hasFrame = Object.prototype.hasOwnProperty.call(override, 'frame');
+
+      return {
+        ...photo,
+        place: typeof override.place === 'string' ? override.place : photo.place,
+        note: typeof override.note === 'string' ? override.note : photo.note,
+        frame: hasFrame ? normalizeFrame(override.frame) : photo.frame,
+      };
+    });
   }
 
   /* ------------------------------------------------------------------ theme */
@@ -636,18 +782,30 @@
     }
   }
 
-  function normalize(list, captions, frames) {
+  function normalizeServer(list, captions, frames) {
     return list
       .filter((item) => item && typeof item.url === 'string' && item.url)
-      .map((item, i) => {
+      .map((item) => {
         const name = typeof item.name === 'string' && item.name ? item.name : item.url.split('/').pop();
         const entry = (captions && captions[name]) || item;
-        const place = typeof entry.place === 'string' ? entry.place.trim() : '';
-        const note = typeof entry.note === 'string' ? entry.note.trim() : '';
-        const date = captionFor(name, i);
-        const frame = normalizeFrame((frames && frames[name]) || item.frame);
-        return { url: item.url, name, date, place, note, frame, alt: altFor({ place, note, date }) };
+        return {
+          id: 'server:' + name,
+          source: 'server',
+          url: item.url,
+          name,
+          place: typeof entry.place === 'string' ? entry.place.trim() : '',
+          note: typeof entry.note === 'string' ? entry.note.trim() : '',
+          frame: normalizeFrame((frames && frames[name]) || item.frame),
+        };
       });
+  }
+
+  /** Stamp the display date and alt text once the final order is known. */
+  function finalize(list) {
+    return list.map((photo, i) => {
+      const date = captionFor(photo.name, i);
+      return { ...photo, date, alt: altFor({ place: photo.place, note: photo.note, date }) };
+    });
   }
 
   async function fetchCaptions() {
@@ -694,7 +852,6 @@
 
   /* ----------------------------------------------------------------- upload */
 
-  let canUpload = false;
   let dragDepth = 0;
 
   function hasFiles(event) {
@@ -706,69 +863,148 @@
     return false;
   }
 
-  async function uploadFile(file) {
+  function loadImageElement(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('decode failed'));
+      img.src = url;
+    });
+  }
+
+  /** Shrink big uploads before they go into the browser's storage. */
+  async function prepareImage(file) {
+    if (file.type === 'image/gif') return file;
+
+    const url = URL.createObjectURL(file);
     try {
-      const res = await fetch(`api/photos?name=${encodeURIComponent(file.name)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: file,
-      });
-      return res.ok;
+      const img = await loadImageElement(url);
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      if (!w || !h) return file;
+
+      const scale = Math.min(1, MAX_EDGE / Math.max(w, h));
+      if (scale === 1 && file.size <= 1.5 * 1024 * 1024) return file;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+      return blob || file;
     } catch (err) {
-      return false;
+      return file;
+    } finally {
+      URL.revokeObjectURL(url);
     }
   }
 
+  /** Rebuild the deck from the server photos plus this browser's photos. */
+  async function rebuildWithLocal() {
+    const local = await loadLocalPhotos();
+    const next = finalize([...state.serverPhotos, ...local]);
+    const oldUrls = state.photos.filter((photo) => photo.source === 'local').map((photo) => photo.url);
+
+    if (next.length === 0) {
+      state.photos = [];
+      state.n = 0;
+      state.ready = false;
+      state.activeEl = null;
+      deck.replaceChildren();
+      ticksEl.replaceChildren();
+      ticksEl.hidden = true;
+      countCurrentEl.textContent = '00';
+      countTotalEl.textContent = '00';
+      showStatus(
+        '<strong>Nothing here yet</strong>' +
+          'Drop a few images into the <code>photos</code> folder, or add your own with the ' +
+          '<strong>+</strong> button.'
+      );
+      oldUrls.forEach((url) => URL.revokeObjectURL(url));
+      return;
+    }
+
+    hideStatus();
+    mount(next);
+    oldUrls.forEach((url) => URL.revokeObjectURL(url));
+  }
+
+  async function addFiles(files) {
+    const images = Array.from(files).filter((file) => /^image\//.test(file.type));
+    if (images.length === 0) return;
+
+    toast(images.length === 1 ? 'Adding photo…' : `Adding ${images.length} photos…`);
+
+    const added = [];
+
+    for (const file of images) {
+      try {
+        const blob = await prepareImage(file);
+        const record = {
+          id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+          name: file.name || 'photo.jpg',
+          type: blob.type || file.type,
+          blob,
+          addedAt: Date.now(),
+          place: '',
+          note: '',
+          frame: null,
+        };
+        await dbPut(DB_STORE, record);
+        added.push(record);
+      } catch (err) {
+        /* skip anything the browser refuses to store */
+      }
+    }
+
+    if (added.length === 0) {
+      toast('Could not add those photos');
+      return;
+    }
+
+    await rebuildWithLocal();
+
+    const firstNew = state.photos.findIndex((photo) => photo.localId === added[0].id);
+    if (firstNew >= 0) placeAt(firstNew);
+
+    toast(added.length === 1 ? 'Photo added' : `${added.length} photos added`);
+  }
+
   window.addEventListener('dragenter', (event) => {
-    if (!canUpload || !hasFiles(event)) return;
+    if (!hasFiles(event)) return;
     event.preventDefault();
     dragDepth += 1;
     dropEl.classList.add('is-on');
   });
 
   window.addEventListener('dragover', (event) => {
-    if (!canUpload || !hasFiles(event)) return;
+    if (!hasFiles(event)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
   });
 
   window.addEventListener('dragleave', (event) => {
-    if (!canUpload || !hasFiles(event)) return;
+    if (!hasFiles(event)) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) dropEl.classList.remove('is-on');
   });
 
-  window.addEventListener('drop', async (event) => {
-    if (!canUpload || !hasFiles(event)) return;
+  window.addEventListener('drop', (event) => {
+    if (!hasFiles(event)) return;
     event.preventDefault();
     dragDepth = 0;
     dropEl.classList.remove('is-on');
+    addFiles(event.dataTransfer.files).catch(() => toast('Could not add those photos'));
+  });
 
-    const files = Array.from(event.dataTransfer.files).filter((file) => /^image\//.test(file.type));
-    if (files.length === 0) return;
+  addBtn.addEventListener('click', () => fileInput.click());
 
-    toast(files.length === 1 ? 'Adding photo…' : `Adding ${files.length} photos…`);
-
-    const results = await Promise.all(files.map(uploadFile));
-    const added = results.filter(Boolean).length;
-
-    if (added === 0) {
-      toast('Could not add those files');
-      return;
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files && fileInput.files.length) {
+      addFiles(fileInput.files).catch(() => toast('Could not add those photos'));
     }
-
-    const keep = state.index;
-    const { photos, captions, frames } = await loadPhotos();
-    const list = photos ? normalize(photos, captions, frames) : [];
-
-    if (list.length === 0) {
-      toast('Could not reload the gallery');
-      return;
-    }
-
-    mount(list);
-    placeAt(Math.min(keep, list.length - 1));
-    toast(added === 1 ? 'Photo added' : `${added} photos added`);
+    fileInput.value = '';
   });
 
   /* ---------------------------------------------------------------- captions */
@@ -782,6 +1018,7 @@
     editingIndex = index;
     editorPlace.value = photo.place;
     editorNote.value = photo.note;
+    editorRemove.hidden = photo.source !== 'local';
     editorEl.hidden = false;
     editorPlace.focus();
     editorPlace.select();
@@ -790,6 +1027,52 @@
   function closeEditor() {
     editingIndex = -1;
     editorEl.hidden = true;
+  }
+
+  /** Write a local photo's record back to IndexedDB. */
+  async function persistLocal(photo) {
+    await dbPut(DB_STORE, {
+      id: photo.localId,
+      name: photo.name,
+      type: photo.blob ? photo.blob.type : 'image/jpeg',
+      blob: photo.blob,
+      addedAt: photo.addedAt,
+      place: photo.place,
+      note: photo.note,
+      frame: photo.frame,
+    });
+  }
+
+  async function persistCaption(photo) {
+    if (photo.source === 'local') {
+      try {
+        await persistLocal(photo);
+        return true;
+      } catch (err) {
+        return false;
+      }
+    }
+
+    // No server (Vercel): keep the edit in this browser instead.
+    if (!state.live) {
+      try {
+        await saveOverride(photo);
+        return true;
+      } catch (err) {
+        return false;
+      }
+    }
+
+    try {
+      const res = await fetch('api/captions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: photo.name, place: photo.place, note: photo.note }),
+      });
+      return res.ok;
+    } catch (err) {
+      return false;
+    }
   }
 
   async function saveEditor(event) {
@@ -813,24 +1096,44 @@
     photo.note = note;
     refreshCaption(index);
 
-    try {
-      const res = await fetch('api/captions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: photo.name, place, note }),
-      });
-      if (!res.ok) throw new Error('save failed');
+    if (await persistCaption(photo)) {
       toast(place || note ? 'Caption saved' : 'Caption cleared');
-    } catch (err) {
-      photo.place = previous.place;
-      photo.note = previous.note;
-      refreshCaption(index);
-      toast('Could not save the caption');
+      return;
     }
+
+    photo.place = previous.place;
+    photo.note = previous.note;
+    refreshCaption(index);
+    toast('Could not save the caption');
   }
 
+  async function removeLocalPhoto(index) {
+    const photo = state.photos[index];
+    if (!photo || photo.source !== 'local') return;
+
+    closeEditor();
+
+    try {
+      await dbDelete(DB_STORE, photo.localId);
+    } catch (err) {
+      toast('Could not remove that photo');
+      return;
+    }
+
+    const keep = Math.min(index, Math.max(0, state.photos.length - 2));
+    await rebuildWithLocal();
+
+    if (state.photos.length > 0) placeAt(Math.min(keep, state.photos.length - 1));
+
+    toast('Photo removed');
+  }
+
+  editorRemove.addEventListener('click', () => {
+    const index = editingIndex;
+    if (index >= 0) removeLocalPhoto(index);
+  });
+
   deck.addEventListener('click', (event) => {
-    if (!canUpload) return;
     const btn = event.target.closest ? event.target.closest('.polaroid__caption-btn') : null;
     if (!btn) return;
     openEditor(Number(btn.dataset.index));
@@ -908,6 +1211,16 @@
     if (!photo) return;
 
     try {
+      if (photo.source === 'local') {
+        await persistLocal(photo);
+        return;
+      }
+
+      if (!state.live) {
+        await saveOverride(photo);
+        return;
+      }
+
       const res = await fetch('api/frames', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1044,7 +1357,6 @@
   }
 
   deck.addEventListener('click', (event) => {
-    if (!canUpload) return;
     const btn = event.target.closest ? event.target.closest('.polaroid__frame-btn') : null;
     if (!btn) return;
     enterFrame(Number(btn.dataset.index), btn.closest('.polaroid__photo'));
@@ -1113,7 +1425,6 @@
     hintEl.textContent = coarsePointer.matches ? 'Swipe' : 'Scroll';
 
     const { photos, captions, frames, live } = await loadPhotos();
-    canUpload = live;
 
     if (!photos) {
       showStatus(
@@ -1124,12 +1435,19 @@
       return;
     }
 
-    const list = normalize(photos, captions, frames);
+    state.live = live;
+
+    const overrides = live ? {} : await loadOverrides();
+    state.serverPhotos = applyOverrides(normalizeServer(photos, captions, frames), overrides);
+
+    const local = await loadLocalPhotos();
+    const list = finalize([...state.serverPhotos, ...local]);
 
     if (list.length === 0) {
       showStatus(
         '<strong>Nothing here yet</strong>' +
-          'Drop a few images into the <code>photos</code> folder and reload.'
+          'Drop a few images into the <code>photos</code> folder, or add your own with the ' +
+          '<strong>+</strong> button.'
       );
       return;
     }

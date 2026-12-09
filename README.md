@@ -20,14 +20,21 @@ Requires Node 18 or newer.
 
 ## Adding photos
 
-Drop image files into `photos/` and reload — or drag them onto the page and they
-are written there for you.
+There are two separate places a photo can live.
+
+**The shared gallery** — files in `photos/`. Drop images in and reload; they are
+served to everyone who opens the site.
 
 `jpg`, `jpeg`, `png`, `webp`, `gif`, `avif`, `bmp`, `tif`, `tiff`.
 
 Ordering is chronological, taken from the `YYYYMMDD_HHMMSS` in the filename
 (`20261018_112943.jpg` → 18 Oct 2026). Files without a date fall back to their
 modification time. That date is also printed on the polaroid's bottom border.
+
+**A visitor's own photos** — drag images onto the page, or press the `+` button.
+These never reach the server: they are resized to fit 1800px, stored in the
+browser's IndexedDB, and only that browser can see them. They survive a reload,
+and can be removed again from their caption panel.
 
 ## Captions
 
@@ -52,6 +59,9 @@ by hand:
 }
 ```
 
+Photos a visitor added themselves keep their caption in the browser instead,
+alongside the image.
+
 ## Framing a photo
 
 The frame is always square, so a wide or tall photo gets cropped. To choose what
@@ -72,7 +82,8 @@ Framing is stored in `frames.json`:
 }
 ```
 
-`x` and `y` are percentages of the frame; `zoom` is 1–4.
+`x` and `y` are percentages of the frame; `zoom` is 1–4. Photos a visitor added
+themselves keep their framing in the browser too.
 
 ## Controls
 
@@ -88,6 +99,7 @@ Framing is stored in `frames.json`:
 | B&W button | black and white |
 | Date button | show or hide the date stamp |
 | Sun / moon | switch theme |
+| `+` | add photos from this device |
 | `?` | this list of features |
 
 ## Print looks
@@ -114,28 +126,100 @@ On desktop a wheel gesture is captured and moves exactly one photo, because a
 snap container on its own will not advance on a single wheel notch. Touch keeps
 the browser's native momentum and snapping.
 
+## Hosting
+
+There are two ways to run this, and they behave slightly differently.
+
+### Vercel (static)
+
+`vercel.json` builds a static site into `dist/`:
+
+```bash
+npm run build     # the same command Vercel runs
+```
+
+`build.js` copies the client files and `photos/`, then bakes `photos.json` from
+`photos/` + `captions.json` + `frames.json`. Deploy with the Vercel CLI or by
+connecting the repo — no environment variables, no functions, no database.
+
+On the deployed site there is no server, so:
+
+- the shared gallery comes from the baked `photos.json`
+- visitor uploads still work, in IndexedDB
+- caption and frame edits to **shared** photos are kept in that visitor's
+  browser instead of being written back to the repo
+
+To change a shared caption or crop permanently, run the local server, make the
+edit, and commit `captions.json` / `frames.json`.
+
+**Photos are git-ignored**, so a deploy from a git repo ships an empty shared
+gallery. To include images, force-add them:
+
+```bash
+git add -f photos/20261018_112943.jpg
+```
+
+Deploying with the Vercel CLI (`vercel`) uploads your working directory instead,
+so local photos are picked up even though git ignores them.
+
+### Local / self-hosted
+
+`npm start` runs `server.js`, which also serves the write endpoints, so caption
+and frame edits land in the JSON files on disk. That is the authoring mode.
+
+```bash
+PORT=8080 npm start
+```
+
+It binds `0.0.0.0` and honours `PORT` (default 5173). Put a reverse proxy in
+front of it and you are done — no database, no object storage, no upload
+endpoint to secure.
+
+### Docker
+
+```bash
+docker build -t polaroids .
+docker run -p 8080:5173 polaroids
+```
+
+Mount your own photos and sidecars if you would rather not bake them in:
+
+```bash
+docker run -p 8080:5173 \
+  -v "$PWD/photos:/app/photos" \
+  -v "$PWD/captions.json:/app/captions.json" \
+  -v "$PWD/frames.json:/app/frames.json" \
+  polaroids
+```
+
 ## Files
 
 ```
 index.html    markup
 styles.css    all styling, both themes
-app.js        carousel, theming, captions, framing, upload
-server.js     static server + photo listing + captions + frames + upload
-photos/       your images (git-ignored)
-captions.json place and note for each photo
-frames.json   crop and zoom for each photo
+app.js        carousel, theming, captions, framing, local uploads
+server.js     local authoring server (static files + read/write endpoints)
+lib/gallery.js  photo listing and manifest building, shared by both
+build.js      static build for Vercel — writes dist/
+vercel.json   build command, output directory, cache headers
+photos/       the shared gallery (git-ignored)
+captions.json place and note for each shared photo
+frames.json   crop and zoom for each shared photo
 photos.json   generated manifest, only used when opened without the server
+Dockerfile    optional container build
 ```
 
 ## Notes
 
-- Images are served at full resolution. The card is never wider than ~460px, so
-  downscale first if you are adding hundreds of large photos.
+- Shared images are served at full resolution. The card is never wider than
+  ~460px, so downscale first if you are adding hundreds of large photos.
+- Visitor uploads are capped at 1800px on the long edge and re-encoded as JPEG,
+  so a phone photo lands around 300–600 KB in the browser's storage.
 - `captions.json` and `frames.json` are tracked in git — they are the content,
   not build output. If you would rather keep your notes private, add them to
   `.gitignore`.
-- `photos.json` is rewritten on every server start, after each upload and after
-  each caption or frame change. It is only a fallback for opening `index.html`
-  straight from disk.
+- `photos.json` is rewritten on every server start and after each caption or
+  frame change. It is only a fallback for opening `index.html` straight from
+  disk.
 - Everything runs on your machine. Nothing is uploaded anywhere.
 

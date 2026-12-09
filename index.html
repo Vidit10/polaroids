@@ -80,6 +80,12 @@
   <nav class="ticks" id="ticks" aria-label="Photo navigation"></nav>
 
   <button class="help-btn" id="help-toggle" type="button" aria-label="Help" title="Help">?</button>
+  <button class="add-btn" id="add-toggle" type="button" aria-label="Add photos" title="Add photos">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+      <path d="M12 5.5v13M5.5 12h13" />
+    </svg>
+  </button>
+  <input id="file-input" type="file" accept="image/*" multiple hidden />
 
   <div class="help" id="help" hidden>
     <div class="help__panel" role="dialog" aria-modal="true" aria-labelledby="help-title">
@@ -126,9 +132,11 @@
         <dd>dark or light theme</dd>
       </dl>
 
-      <h3 class="help__head">Adding photos</h3>
+      <h3 class="help__head">Adding your own photos</h3>
       <p class="help__text">
-        Drop images into the <code>photos</code> folder and reload, or drag them onto the page.
+        Drag images onto the page, or use the <strong>+</strong> button. They are saved in this
+        browser only — nobody else sees them, and they are still here after a reload. Remove one
+        from its caption panel.
       </p>
     </div>
   </div>
@@ -180,6 +188,7 @@
       autocomplete="off"
     />
     <div class="editor__actions">
+      <button class="editor__btn editor__btn--remove" id="editor-remove" type="button" hidden>Remove</button>
       <button class="editor__btn" id="editor-cancel" type="button">Cancel</button>
       <button class="editor__btn editor__btn--save" type="submit">Save</button>
     </div>

@@ -6,10 +6,13 @@
  *
  *   GET  /                 the gallery
  *   GET  /api/photos       live listing of the photos/ folder
- *   POST /api/photos?name= raw image body, saved into photos/
+ *   GET  /api/captions     place and note for each photo
+ *   POST /api/captions     save one photo's place and note
+ *   GET  /api/frames       crop and zoom for each photo
+ *   POST /api/frames       save one photo's crop and zoom
  *
- * It also writes photos.json on start so the page still works when opened
- * straight from disk (file://).
+ * This is the local authoring server. The Vercel deployment is static — see
+ * build.js — so nothing here is required in production.
  */
 
 const http = require('node:http');
@@ -18,15 +21,14 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
+const { listPhotos, readJsonFile, writeJsonFile, buildManifest } = require('./lib/gallery');
+
 const ROOT = __dirname;
 const PHOTOS_DIR = path.join(ROOT, 'photos');
 const MANIFEST = path.join(ROOT, 'photos.json');
 const CAPTIONS = path.join(ROOT, 'captions.json');
 const FRAMES = path.join(ROOT, 'frames.json');
 const BASE_PORT = Number(process.env.PORT) || 5173;
-const MAX_UPLOAD = 80 * 1024 * 1024;
-
-const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp', '.tif', '.tiff']);
 
 const MIME = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -75,19 +77,7 @@ function sendJson(res, status, value) {
   res.end(payload);
 }
 
-/** Sort key from a filename: YYYYMMDD + HHMMSS when present. */
-function sortKey(name) {
-  const m = /(20\d{2})(\d{2})(\d{2})(?:[_-]?(\d{2})(\d{2})(\d{2}))?/.exec(name);
-  if (!m) return null;
-
-  const month = Number(m[2]);
-  const day = Number(m[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-
-  const time = m[4] ? m[4] + m[5] + m[6] : '000000';
-  return m[1] + m[2] + m[3] + time;
-}
-
+/** Strip directories and control characters from a client-supplied filename. */
 function sanitizeName(raw) {
   if (typeof raw !== 'string' || raw === '') return null;
 
@@ -102,83 +92,13 @@ function sanitizeName(raw) {
 
 /* -------------------------------------------------------------------- photos */
 
-async function listPhotos() {
-  let entries;
-  try {
-    entries = await fsp.readdir(PHOTOS_DIR, { withFileTypes: true });
-  } catch (err) {
-    return [];
-  }
-
-  const files = [];
-
-  for (const entry of entries) {
-    if (!entry.isFile() || entry.name.startsWith('.')) continue;
-    if (!IMAGE_EXT.has(path.extname(entry.name).toLowerCase())) continue;
-
-    const stat = await fsp.stat(path.join(PHOTOS_DIR, entry.name)).catch(() => null);
-    if (!stat) continue;
-
-    files.push({
-      name: entry.name,
-      size: stat.size,
-      mtime: stat.mtimeMs,
-      key: sortKey(entry.name),
-    });
-  }
-
-  files.sort((a, b) => {
-    if (a.key && b.key && a.key !== b.key) return a.key < b.key ? -1 : 1;
-    if (a.key && !b.key) return -1;
-    if (!a.key && b.key) return 1;
-    if (a.mtime !== b.mtime) return a.mtime - b.mtime;
-    return a.name.localeCompare(b.name, undefined, { numeric: true });
-  });
-
-  return files.map((file) => ({
-    name: file.name,
-    url: 'photos/' + encodeURIComponent(file.name),
-    size: file.size,
-  }));
-}
-
 async function writeManifest() {
-  const photos = await listPhotos();
-  const captions = await readCaptions();
-  const frames = await readFrames();
-
-  const merged = photos.map((photo) => {
-    const entry = captions[photo.name];
-    const frame = frames[photo.name];
-    const out = { ...photo };
-    if (entry) {
-      out.place = entry.place || '';
-      out.note = entry.note || '';
-    }
-    if (frame) out.frame = frame;
-    return out;
-  });
-
+  const merged = await buildManifest(ROOT);
   await fsp.writeFile(MANIFEST, JSON.stringify({ photos: merged }, null, 2) + '\n', 'utf8');
-  return photos;
+  return merged;
 }
 
 /* ------------------------------------------------------------- sidecar files */
-
-async function readJsonFile(file) {
-  try {
-    const raw = await fsp.readFile(file, 'utf8');
-    const data = JSON.parse(raw);
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
-    return data;
-  } catch (err) {
-    return {};
-  }
-}
-
-async function writeJsonFile(file, data) {
-  await fsp.writeFile(file, JSON.stringify(data, null, 2) + '\n', 'utf8');
-}
 
 const readCaptions = () => readJsonFile(CAPTIONS);
 const writeCaptions = (data) => writeJsonFile(CAPTIONS, data);
@@ -274,61 +194,6 @@ async function handleFrameSave(req, res) {
   return sendJson(res, 200, { name, frame: frames[name] || null });
 }
 
-/* ------------------------------------------------------------------- upload */
-
-async function uniquePath(dir, name) {
-  const ext = path.extname(name);
-  const base = path.basename(name, ext);
-  let candidate = path.join(dir, name);
-  let i = 1;
-
-  for (;;) {
-    try {
-      await fsp.access(candidate);
-    } catch (err) {
-      return candidate;
-    }
-    candidate = path.join(dir, `${base}-${i}${ext}`);
-    i += 1;
-  }
-}
-
-async function handleUpload(req, res, rawName) {
-  const name = sanitizeName(rawName);
-  if (!name) return send(res, 400, 'Missing or invalid file name');
-
-  const ext = path.extname(name).toLowerCase();
-  if (!IMAGE_EXT.has(ext)) return send(res, 415, 'Unsupported image type');
-
-  const chunks = [];
-  let size = 0;
-
-  try {
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > MAX_UPLOAD) {
-        req.destroy();
-        return send(res, 413, 'File too large');
-      }
-      chunks.push(chunk);
-    }
-  } catch (err) {
-    return send(res, 400, 'Upload failed');
-  }
-
-  if (size === 0) return send(res, 400, 'Empty upload');
-
-  await fsp.mkdir(PHOTOS_DIR, { recursive: true });
-  const target = await uniquePath(PHOTOS_DIR, name);
-  await fsp.writeFile(target, Buffer.concat(chunks));
-  await writeManifest();
-
-  const saved = path.basename(target);
-  console.log(`  + ${saved} (${(size / 1024 / 1024).toFixed(1)} MB)`);
-
-  return sendJson(res, 201, { name: saved, url: 'photos/' + encodeURIComponent(saved) });
-}
-
 /* ------------------------------------------------------------------- static */
 
 async function serveStatic(req, res, pathname) {
@@ -391,12 +256,9 @@ async function handle(req, res) {
 
   if (pathname === '/api/photos') {
     if (req.method === 'GET' || req.method === 'HEAD') {
-      return sendJson(res, 200, { photos: await listPhotos() });
+      return sendJson(res, 200, { photos: await listPhotos(PHOTOS_DIR) });
     }
-    if (req.method === 'POST') {
-      return handleUpload(req, res, parsed.searchParams.get('name'));
-    }
-    return send(res, 405, 'Method not allowed', { Allow: 'GET, HEAD, POST' });
+    return send(res, 405, 'Method not allowed', { Allow: 'GET, HEAD' });
   }
 
   if (pathname === '/api/captions') {
@@ -466,7 +328,8 @@ function listen(port, attemptsLeft) {
     if (lan) console.log(`  network  http://${lan}:${port}`);
     console.log(`  photos   ${PHOTOS_DIR}  (${photos.length} found)`);
     console.log('');
-    console.log('  Drop images into that folder, or drag them onto the page.');
+    console.log('  Add photos by dropping files into that folder.');
+    console.log('  Visitors can add their own; those stay in their browser.');
     console.log('  Ctrl+C to stop.');
     console.log('');
   });

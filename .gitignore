@@ -5,6 +5,10 @@ photos/*
 # Generated from the photos folder on every server start
 photos.json
 
+# Static build output
+dist/
+.vercel/
+
 # Logs
 *.log
 

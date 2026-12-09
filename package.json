@@ -4,6 +4,7 @@
   "private": true,
   "description": "A quiet, scroll-driven polaroid carousel for a local photo folder.",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "build": "node build.js"
   }
 }
