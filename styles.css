@@ -172,6 +172,56 @@ body {
   opacity: 0.45;
 }
 
+.hud__count-btn {
+  padding: 2px 1px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  font-variant-numeric: inherit;
+  color: var(--fg);
+  cursor: pointer;
+  transition: color 0.25s var(--ease);
+}
+
+.hud__count-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+.hud__count-btn:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.hud__count-input {
+  width: 3ch;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--fg-soft);
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  font-variant-numeric: inherit;
+  color: var(--fg);
+  text-align: center;
+  appearance: textfield;
+}
+
+.hud__count-input::-webkit-outer-spin-button,
+.hud__count-input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.hud__count-input:focus {
+  outline: none;
+  border-bottom-color: var(--fg);
+}
+
 .hud__tools {
   display: flex;
   align-items: center;
@@ -318,6 +368,17 @@ html[data-theme="light"] .theme__sun {
 .slide.is-active .polaroid {
   transform: rotate(calc(var(--tilt, 0deg) * 0.25)) scale(1);
   opacity: 1;
+  box-shadow: var(--card-shadow-active);
+}
+
+/* While a finger drags the card, it tilts and lifts with the gesture. */
+.slide.is-dragging {
+  opacity: var(--drag-fade, 1);
+}
+
+.slide.is-dragging .polaroid {
+  transform: rotate(calc(var(--tilt, 0deg) * 0.25 + var(--drag-rot, 0deg))) scale(var(--drag-scale, 1));
+  transition: none;
   box-shadow: var(--card-shadow-active);
 }
 
@@ -693,6 +754,34 @@ html.hide-date .polaroid__date {
   font-family: var(--mono);
   font-size: 12px;
   color: var(--fg);
+}
+
+.status__add {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+  padding: 12px 26px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 0.25s var(--ease), background-color 0.25s var(--ease);
+}
+
+.status__add:hover {
+  border-color: var(--fg-soft);
+  background: var(--line);
+}
+
+.status__add:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 3px;
 }
 
 /* --------------------------------------------------------------------------

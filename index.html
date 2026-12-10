@@ -34,7 +34,17 @@
 
     <div class="hud__right">
       <p class="hud__count">
-        <span id="count-current">00</span>
+        <button class="hud__count-btn" id="count-current" type="button" title="Jump to a photo">00</button>
+        <input
+          class="hud__count-input"
+          id="count-input"
+          type="number"
+          min="1"
+          step="1"
+          value="1"
+          aria-label="Photo number"
+          hidden
+        />
         <span class="hud__slash" aria-hidden="true">/</span>
         <span id="count-total">00</span>
       </p>
@@ -104,6 +114,8 @@
         <dd>next / previous</dd>
         <dt>Home / End</dt>
         <dd>first / last</dd>
+        <dt>Photo number</dt>
+        <dd>click it to jump</dd>
         <dt>Tick rail</dt>
         <dd>jump to a photo</dd>
       </dl>

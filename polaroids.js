@@ -15,6 +15,7 @@
   const statusEl = document.getElementById('status');
   const dropEl = document.getElementById('dropzone');
   const countCurrentEl = document.getElementById('count-current');
+  const countInput = document.getElementById('count-input');
   const countTotalEl = document.getElementById('count-total');
   const themeBtn = document.getElementById('theme-toggle');
   const dateBtn = document.getElementById('look-date');
@@ -50,6 +51,7 @@
     raw: 0,        // index inside the 3x list
     index: 0,      // index inside the real list
     framing: -1,   // photo index being re-framed, or -1
+    dragging: false,
     activeEl: null,
     tickEls: null,
     prevTick: null,
@@ -560,6 +562,9 @@
   /** Read the scroll position and update the active slide. */
   function sync(force) {
     if (!state.ready || !state.n) return;
+    // Freeze the active card while a finger is dragging, so the tilt does not
+    // jump to the next card halfway through the gesture.
+    if (state.dragging && !force) return;
 
     const h = slideHeight();
     const last = COPIES * state.n - 1;
@@ -576,7 +581,7 @@
 
   /** Silently hop one full copy so the scroll position never runs out. */
   function recenter() {
-    if (!state.ready || !state.n) return;
+    if (!state.ready || !state.n || state.dragging) return;
 
     const h = slideHeight();
     const raw = Math.round(deck.scrollTop / h);
@@ -724,6 +729,145 @@
     { passive: false }
   );
 
+  /* ------------------------------------------------------------------ swipe */
+
+  let drag = null;
+  let snapTimer = 0;
+
+  function dragSlideFor(event) {
+    const el = event.target;
+    if (!el || !el.closest) return null;
+    return el.closest('.slide');
+  }
+
+  deck.addEventListener(
+    'touchstart',
+    (event) => {
+      if (!state.ready || !state.n || state.framing >= 0) return;
+      if (event.touches.length !== 1) return;
+
+      const slide = dragSlideFor(event);
+      if (!slide) return;
+
+      clearTimeout(snapTimer);
+      deck.style.scrollSnapType = 'none';
+
+      drag = {
+        startY: event.touches[0].clientY,
+        startScroll: deck.scrollTop,
+        lastY: event.touches[0].clientY,
+        lastTime: performance.now(),
+        velocity: 0,
+        slide,
+      };
+
+      state.dragging = true;
+      slide.classList.add('is-dragging');
+    },
+    { passive: true }
+  );
+
+  deck.addEventListener(
+    'touchmove',
+    (event) => {
+      if (!drag || event.touches.length !== 1) return;
+
+      event.preventDefault();
+
+      const y = event.touches[0].clientY;
+      const dy = drag.startY - y;
+
+      deck.scrollTop = drag.startScroll + dy;
+
+      const now = performance.now();
+      const dt = now - drag.lastTime;
+      if (dt > 0) drag.velocity = (drag.lastY - y) / dt;
+      drag.lastY = y;
+      drag.lastTime = now;
+
+      const progress = Math.max(-1, Math.min(1, dy / slideHeight()));
+      const away = Math.abs(progress);
+
+      drag.slide.style.setProperty('--drag-rot', (progress * 5).toFixed(2) + 'deg');
+      drag.slide.style.setProperty('--drag-scale', (1 - away * 0.06).toFixed(3));
+      drag.slide.style.setProperty('--drag-fade', (1 - away * 0.3).toFixed(3));
+    },
+    { passive: false }
+  );
+
+  function endDrag() {
+    if (!drag) return;
+
+    const h = slideHeight();
+    const startIndex = Math.round(drag.startScroll / h);
+    const progress = (deck.scrollTop - drag.startScroll) / h;
+
+    let direction = 0;
+    if (progress > 0.2 || drag.velocity > 0.6) direction = 1;
+    else if (progress < -0.2 || drag.velocity < -0.6) direction = -1;
+
+    const target = Math.max(0, Math.min(COPIES * state.n - 1, startIndex + direction)) * h;
+
+    drag.slide.classList.remove('is-dragging');
+    drag.slide.style.removeProperty('--drag-rot');
+    drag.slide.style.removeProperty('--drag-scale');
+    drag.slide.style.removeProperty('--drag-fade');
+    drag = null;
+    state.dragging = false;
+
+    deck.scrollTo({ top: target, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+
+    clearTimeout(snapTimer);
+    snapTimer = setTimeout(() => {
+      deck.style.scrollSnapType = '';
+      sync(true);
+    }, 420);
+  }
+
+  deck.addEventListener('touchend', endDrag);
+  deck.addEventListener('touchcancel', endDrag);
+
+  /* ------------------------------------------------------------------- jump */
+
+  function openCountInput() {
+    if (!state.n) return;
+
+    countInput.min = '1';
+    countInput.max = String(state.n);
+    countInput.value = String(state.index + 1);
+    countCurrentEl.hidden = true;
+    countInput.hidden = false;
+    countInput.focus();
+    countInput.select();
+  }
+
+  function closeCountInput() {
+    countInput.hidden = true;
+    countCurrentEl.hidden = false;
+  }
+
+  function commitCountInput() {
+    const value = Number(countInput.value);
+    closeCountInput();
+    if (!Number.isFinite(value) || !state.n) return;
+
+    jumpTo(Math.max(1, Math.min(state.n, Math.round(value))) - 1);
+  }
+
+  countCurrentEl.addEventListener('click', openCountInput);
+
+  countInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commitCountInput();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeCountInput();
+    }
+  });
+
+  countInput.addEventListener('blur', closeCountInput);
+
   window.addEventListener('keydown', (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
 
@@ -782,9 +926,18 @@
 
   /* ----------------------------------------------------------------- status */
 
-  function showStatus(html) {
+  function showStatus(html, withAdd) {
     statusEl.innerHTML = `<div class="status__inner">${html}</div>`;
     statusEl.hidden = false;
+
+    if (!withAdd) return;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'status__add';
+    btn.textContent = '+ Add photos';
+    btn.addEventListener('click', () => fileInput.click());
+    statusEl.querySelector('.status__inner').appendChild(btn);
   }
 
   function hideStatus() {
@@ -950,8 +1103,8 @@
       countTotalEl.textContent = '00';
       showStatus(
         '<strong>Nothing here yet</strong>' +
-          'Drop a few images into the <code>photos</code> folder, or add your own with the ' +
-          '<strong>+</strong> button.'
+          'Drop a few images into the <code>photos</code> folder, or add your own from this device.',
+        true
       );
       oldUrls.forEach((url) => URL.revokeObjectURL(url));
       return;
@@ -1711,8 +1864,8 @@
     if (list.length === 0) {
       showStatus(
         '<strong>Nothing here yet</strong>' +
-          'Drop a few images into the <code>photos</code> folder, or add your own with the ' +
-          '<strong>+</strong> button.'
+          'Drop a few images into the <code>photos</code> folder, or add your own from this device.',
+        true
       );
       return;
     }

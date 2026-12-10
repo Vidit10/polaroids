@@ -100,6 +100,7 @@ see is what you get: the film and B&W toggles and the frame crop are baked in.
 | Scroll / swipe | next photo |
 | `↓` `↑` `PgDn` `PgUp` `Space` `j` `k` | next / previous |
 | `Home` `End` | first / last |
+| Photo number | click it to jump to a photo |
 | Tick rail | jump to a photo |
 | Caption | click to edit place and note |
 | Crop button | drag and zoom the photo in its frame |
@@ -132,8 +133,11 @@ copy — the content is identical, so the jump is invisible and the loop never
 runs out.
 
 On desktop a wheel gesture is captured and moves exactly one photo, because a
-snap container on its own will not advance on a single wheel notch. Touch keeps
-the browser's native momentum and snapping.
+snap container on its own will not advance on a single wheel notch.
+
+On touch, native scrolling is replaced by a drag: the card follows your finger
+one-to-one, tilts and lifts as it goes, and on release either settles on the next
+photo or springs back. A short flick counts as a swipe.
 
 ## Hosting
 
